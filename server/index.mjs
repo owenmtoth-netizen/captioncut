@@ -746,15 +746,22 @@ async function cleanCache({ keepPath = null } = {}) {
     return;
   }
   const now = Date.now();
+  const activeIds = [...prepareLocks.keys()];
   const entries = [];
   for (const name of names) {
     if (!/^[A-Za-z0-9_-]{11}\./.test(name)) continue;
     const filePath = path.join(CACHE_DIR, name);
+    // Never remove temporary files of a download that is still running. The
+    // cleanup timer runs every 5 minutes and yt-dlp keeps its .part and
+    // per-format files in the cache folder until the merge finishes.
+    if (filePath !== keepPath && activeIds.some((id) => name.startsWith(`${id}.`))) continue;
     const st = await fileStat(filePath);
     if (!st || !st.isFile()) continue;
     const isFinal = name.endsWith(".mp4") && !/\.(temp|part)\.mp4$/.test(name);
     if (filePath !== keepPath) {
-      if (now - st.mtimeMs > CACHE_TTL_MS || !isFinal) {
+      const expired = now - st.mtimeMs > CACHE_TTL_MS;
+      const staleTemp = !isFinal && now - st.mtimeMs > PREPARE_TIMEOUT_MS + 60_000;
+      if (expired || staleTemp) {
         await rm(filePath, { force: true }).catch(() => undefined);
         continue;
       }
