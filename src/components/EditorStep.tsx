@@ -240,7 +240,7 @@ export function EditorStep({
             ) : (
               <p className="hint transcript-hint" data-testid="focus-no-transcript">
                 <Icon name="info" size={15} />
-                {video.youtube ? "YouTube gave no captions for this video" : "Uploaded videos have no transcript"}
+                {video.youtube ? "YouTube gave no English captions for this video" : "Uploaded videos have no transcript"}
                 , so CaptionCut cannot search it for you. Your answer stays as a checklist: use “Clip from here” in the
                 preview to mark moments you find, or split by length or count below.
               </p>
