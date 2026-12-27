@@ -27,6 +27,14 @@ const SERVER_API_BASE = String(import.meta.env.VITE_YOUTUBE_API_BASE ?? "")
   .trim()
   .replace(/\/+$/, "");
 
+/**
+ * The server waits up to 150 s for yt-dlp to read a video (default
+ * YT_INFO_TIMEOUT_SECONDS). Wait longer than that in the page, with extra room
+ * for a free Render instance to wake up, so a slow first read still uses the
+ * server's own result instead of falling back to public relays.
+ */
+const INFO_REQUEST_TIMEOUT_MS = 240_000;
+
 const PIPED_APIS = [
   "https://api.piped.private.coffee",
   "https://pipedapi.leptons.xyz",
@@ -458,7 +466,7 @@ async function loadFromServer(
   if (signal?.aborted) throw abortError();
   report({ label: "Asking the CaptionCut YouTube server for this video…" });
 
-  const { response } = await fetchWithTimeout(`${SERVER_API_BASE}/api/youtube/info?v=${videoId}`, signal, 30_000);
+  const { response } = await fetchWithTimeout(`${SERVER_API_BASE}/api/youtube/info?v=${videoId}`, signal, INFO_REQUEST_TIMEOUT_MS);
   if (!response) throw new YouTubeServerError("", "UNREACHABLE");
 
   let text = "";
