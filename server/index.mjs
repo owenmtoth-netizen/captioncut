@@ -32,8 +32,8 @@ const CACHE_DIR = path.resolve(process.env.YT_CACHE_DIR || path.join(os.tmpdir()
 const CACHE_TTL_MS = Math.max(1, Number(process.env.YT_CACHE_TTL_MINUTES) || 30) * 60_000;
 const INFO_TTL_MS = 10 * 60_000;
 const MAX_CACHE_BYTES = Math.max(MAX_VIDEO_BYTES, (Number(process.env.YT_MAX_CACHE_MB) || 1536) * 1024 * 1024);
-const PREPARE_TIMEOUT_MS = Math.max(30, Number(process.env.YT_PREPARE_TIMEOUT_SECONDS) || 300) * 1000;
-const INFO_TIMEOUT_MS = Math.max(10, Number(process.env.YT_INFO_TIMEOUT_SECONDS) || 45) * 1000;
+const PREPARE_TIMEOUT_MS = Math.max(30, Number(process.env.YT_PREPARE_TIMEOUT_SECONDS) || 600) * 1000;
+const INFO_TIMEOUT_MS = Math.max(10, Number(process.env.YT_INFO_TIMEOUT_SECONDS) || 150) * 1000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

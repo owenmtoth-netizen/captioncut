@@ -126,8 +126,8 @@ npm run preview    # serves dist/ at http://localhost:4173 (proxies /api to 8787
 | `YT_CACHE_DIR` | `<tmp>/captioncut-youtube` | Folder for merged MP4s and cookies. |
 | `YT_CACHE_TTL_MINUTES` | `30` | How long a merged MP4 is reused. |
 | `YT_MAX_CACHE_MB` | `1536` | Cache size limit; oldest files are removed first. |
-| `YT_PREPARE_TIMEOUT_SECONDS` | `300` | Max time for `yt-dlp` to fetch and merge one video. |
-| `YT_INFO_TIMEOUT_SECONDS` | `45` | Max time for `yt-dlp` to read video information. |
+| `YT_PREPARE_TIMEOUT_SECONDS` | `600` | Max time for `yt-dlp` to fetch and merge one video. |
+| `YT_INFO_TIMEOUT_SECONDS` | `150` | Max time for `yt-dlp` to read video information. Slow hosts such as Render's free plan can need more than 45 s. |
 | `CORS_ORIGIN` | `*` | `Access-Control-Allow-Origin` for the API. Set it to your app origin if you host the API separately. |
 | `VITE_YOUTUBE_API_BASE` (build-time) | empty | Set when the static app and the server are on different origins (for example `https://api.example.com`). When empty, the app calls `/api/...` on its own origin. |
 
