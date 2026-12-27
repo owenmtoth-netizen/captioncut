@@ -11,6 +11,7 @@
  * No npm dependencies are needed; Node 20+ is required.
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -59,6 +60,7 @@ function resolveYtDlpPath() {
 
 const YT_DLP = resolveYtDlpPath();
 const COOKIES_PATH = path.join(CACHE_DIR, "cookies.txt");
+const COOKIES_SEED_HASH_PATH = path.join(CACHE_DIR, "cookies.env.sha256");
 
 class ApiError extends Error {
   constructor(status, code, message) {
@@ -272,10 +274,19 @@ async function getCookiesArgs() {
   }
   await mkdir(CACHE_DIR, { recursive: true });
   const wanted = Buffer.from(normalized, "utf8");
-  const existing = await readFile(COOKIES_PATH).catch(() => null);
-  if (!existing || !existing.equals(wanted)) {
+  const wantedHash = createHash("sha256").update(wanted).digest("hex");
+  const [existing, storedHash] = await Promise.all([
+    readFile(COOKIES_PATH).catch(() => null),
+    readFile(COOKIES_SEED_HASH_PATH, "utf8").then((value) => value.trim()).catch(() => null),
+  ]);
+  // yt-dlp rotates short-lived login cookies (for example __Secure-1PSIDTS)
+  // inside the cookie file as it runs. Keep that refreshed jar while
+  // YT_COOKIES stays the same, and only replace it when the secret changes.
+  if (!existing || storedHash !== wantedHash) {
     await writeFile(COOKIES_PATH, wanted, { mode: 0o600 });
     await chmod(COOKIES_PATH, 0o600).catch(() => undefined);
+    await writeFile(COOKIES_SEED_HASH_PATH, `${wantedHash}\n`, { mode: 0o600 });
+    await chmod(COOKIES_SEED_HASH_PATH, 0o600).catch(() => undefined);
   }
   return ["--cookies", COOKIES_PATH];
 }
