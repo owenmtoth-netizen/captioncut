@@ -89,6 +89,7 @@ type ServerVideoInfo = {
   width?: number;
   height?: number;
   sizeBytes?: number | null;
+  audioLanguage?: string;
   streamUrl?: string;
   subtitles?: PipedSubtitle[];
   code?: string;
@@ -496,7 +497,7 @@ async function loadFromServer(
         ? data.message.trim()
         : "The CaptionCut YouTube server could not load this video. Try again later, or upload the video file in the Upload a file tab.";
     const code = typeof data.code === "string" && data.code.trim() ? data.code.trim() : "SERVER_ERROR";
-    if (code === "LIVE" || code === "TOO_SHORT" || code === "BAD_ID") throw new YouTubeLoadError(message);
+    if (code === "LIVE" || code === "TOO_SHORT" || code === "BAD_ID" || code === "NOT_ENGLISH") throw new YouTubeLoadError(message);
     throw new YouTubeServerError(message, code);
   }
 

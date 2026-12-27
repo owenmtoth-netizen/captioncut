@@ -511,7 +511,8 @@ export function UploadStep({ video, onVideoReady, onContinue }: UploadStepProps)
                 {serverReady === true ? (
                   <span>
                     <strong>The CaptionCut YouTube server is connected.</strong> It fetches the video and captions with
-                    yt-dlp, then sends one MP4 to your browser. Only the YouTube link goes to the server; clipping and
+                    yt-dlp. It uses an English audio track and English captions, then sends one MP4 to your browser.
+                    Only the YouTube link goes to the server; clipping and
                     rendering stay on this device. YouTube can still block the server: if a link fails, try again later
                     or upload your own copy. Use videos you own or have permission to clip.
                   </span>

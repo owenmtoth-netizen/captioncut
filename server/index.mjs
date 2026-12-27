@@ -342,13 +342,51 @@ function videoPreference(format) {
   return (codec.startsWith("avc1") ? 4_000_000_000 : 0) + (Number(format.tbr) || Number(format.vbr) || 0) * 1000;
 }
 
+function audioLanguageOf(format) {
+  return String(format?.language ?? "").trim();
+}
+
+function audioRank(format) {
+  return [
+    isEnglishLanguage(format?.language) ? 1 : 0,
+    /original|default/i.test(String(format?.format_note ?? "")) ? 1 : 0,
+    Number(format?.language_preference) || 0,
+    /drc/i.test(String(format?.format_id ?? "")) ? 0 : 1,
+    Number(format?.abr) || 0,
+  ];
+}
+
+function compareAudioRank(a, b) {
+  const left = audioRank(a);
+  const right = audioRank(b);
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return right[i] - left[i];
+  }
+  return 0;
+}
+
+/** True when at least one usable format carries English audio (or untagged audio in an English video). */
+function hasEnglishAudio(rawFormats, videoLanguage) {
+  const videoIsEnglish = isEnglishLanguage(videoLanguage);
+  return (Array.isArray(rawFormats) ? rawFormats : []).some((format) => {
+    if (!format || typeof format.url !== "string" || format.has_drm) return false;
+    if (typeof format.protocol !== "string" || !format.protocol.startsWith("https")) return false;
+    if (!format.acodec || format.acodec === "none") return false;
+    const language = audioLanguageOf(format);
+    return isEnglishLanguage(language) || (language === "" && videoIsEnglish);
+  });
+}
+
 /**
  * Pick one combined H.264 MP4, or one H.264 MP4 video + one M4A audio format,
  * at the highest height that fits both YT_MAX_HEIGHT and the 500 MB file limit.
  * Other codecs (AV1, VP9) are skipped because the browser ffmpeg engine cannot
- * reliably decode AV1.
+ * reliably decode AV1. Only English audio is used: many YouTube videos have
+ * several audio tracks (including auto-dubs), and a non-English track must
+ * never be chosen just because its bitrate ties with the English one.
  */
-function selectStream(rawFormats, duration) {
+function selectStream(rawFormats, duration, videoLanguage) {
+  const videoIsEnglish = isEnglishLanguage(videoLanguage);
   const formats = (Array.isArray(rawFormats) ? rawFormats : []).filter(
     (format) =>
       format &&
@@ -376,14 +414,12 @@ function selectStream(rawFormats, duration) {
         format.acodec &&
         format.acodec !== "none" &&
         (!format.vcodec || format.vcodec === "none") &&
-        formatIdOk(format.format_id),
+        formatIdOk(format.format_id) &&
+        (isEnglishLanguage(audioLanguageOf(format)) || (audioLanguageOf(format) === "" && videoIsEnglish)),
     )
-    .sort(
-      (a, b) =>
-        (Number(b.abr) || 0) - (Number(a.abr) || 0) ||
-        (estimateFormatBytes(b, duration) || 0) - (estimateFormatBytes(a, duration) || 0),
-    )[0] ?? null;
+    .sort(compareAudioRank)[0] ?? null;
   const audioBytes = audio ? estimateFormatBytes(audio, duration) : null;
+  const audioLanguage = audio ? audioLanguageOf(audio) || String(videoLanguage ?? "").trim() || "en" : "";
 
   const bestVideoAt = new Map();
   for (const format of formats) {
@@ -399,6 +435,8 @@ function selectStream(rawFormats, duration) {
   for (const format of formats) {
     if (!format.vcodec || !String(format.vcodec).startsWith("avc1")) continue;
     if (!format.acodec || format.acodec === "none") continue;
+    const combinedLanguage = audioLanguageOf(format);
+    if (!isEnglishLanguage(combinedLanguage) && !(combinedLanguage === "" && videoIsEnglish)) continue;
     const height = heightOf(format);
     if (height <= 0 || height > MAX_HEIGHT) continue;
     const current = bestCombinedAt.get(height);
@@ -423,6 +461,7 @@ function selectStream(rawFormats, duration) {
         estimatedBytes: total,
         fits: total === null ? true : total <= budget,
         avc: String(video.vcodec || "").startsWith("avc1"),
+        audioLanguage,
       });
     }
     if (combined) {
@@ -435,6 +474,7 @@ function selectStream(rawFormats, duration) {
         estimatedBytes: total,
         fits: total === null ? true : total <= budget,
         avc: String(combined.vcodec || "").startsWith("avc1"),
+        audioLanguage: audioLanguageOf(combined) || String(videoLanguage ?? "").trim() || "en",
       });
     }
   }
@@ -455,6 +495,7 @@ function selectStream(rawFormats, duration) {
       chosen.estimatedBytes !== null && chosen.estimatedBytes <= MAX_VIDEO_BYTES
         ? Math.round(chosen.estimatedBytes)
         : null,
+    audioLanguage: chosen.audioLanguage,
   };
 }
 
@@ -543,7 +584,15 @@ function normalizeInfo(raw, videoId) {
       `This YouTube video is ${duration.toFixed(1)} seconds long. Clips must be 15 to 35 seconds, so choose a longer video.`,
     );
   }
-  const stream = selectStream(raw.formats, duration);
+  const videoLanguage = String(raw.language ?? "").trim();
+  if (!hasEnglishAudio(raw.formats, videoLanguage)) {
+    throw new ApiError(
+      422,
+      "NOT_ENGLISH",
+      "CaptionCut could not find an English audio track for this video. It only makes clips from videos whose audio is spoken in English. Try a video with English audio.",
+    );
+  }
+  const stream = selectStream(raw.formats, duration, videoLanguage);
   if (!stream) {
     throw new ApiError(
       502,
@@ -563,6 +612,7 @@ function normalizeInfo(raw, videoId) {
     width: stream.width,
     height: stream.height,
     sizeBytes: stream.estimatedBytes,
+    audioLanguage: stream.audioLanguage || videoLanguage || "en",
     stream: {
       selector: stream.selector,
       kind: stream.kind,
@@ -634,6 +684,7 @@ function publicInfo(info) {
     width: info.width,
     height: info.height,
     sizeBytes: info.sizeBytes,
+    audioLanguage: info.audioLanguage,
     streamUrl: `/api/youtube/media?v=${info.videoId}`,
     subtitles: info.subtitles,
     maxHeight: MAX_HEIGHT,
@@ -736,7 +787,9 @@ async function prepareMedia(videoId) {
       ...commonYtDlpArgs(cookiesArgs),
       `https://www.youtube.com/watch?v=${videoId}`,
     ];
-    console.log(`[media ${videoId}] yt-dlp -f ${info.stream.selector} -> ${info.stream.height}p (${info.stream.kind})`);
+    console.log(
+      `[media ${videoId}] yt-dlp -f ${info.stream.selector} -> ${info.stream.height}p (${info.stream.kind}, audio ${info.audioLanguage || "en"})`,
+    );
     const result = await runProcess(YT_DLP, args, { timeoutMs: PREPARE_TIMEOUT_MS, maxStdoutBytes: 2 * 1024 * 1024 });
     if (!result.ok) {
       console.error(`[yt-dlp media ${videoId}]`, lastLines(result.stderr || result.spawnError || "", 5));
