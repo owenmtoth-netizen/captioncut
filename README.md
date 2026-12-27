@@ -1,0 +1,389 @@
+# CaptionCut
+
+CaptionCut is a free web app that turns one video into **15–35 second clips with captions burned into the picture**. Paste a YouTube link or upload your own video, choose how many clips you want (3, 10, 20, 30 or a custom count), say what to look for, render MP4s on your own device, then download clips one by one or all together in one ZIP file. There are no accounts and no paid APIs. Uploaded files never leave your device.
+
+The app itself is client-side: React + Vite for the interface, `ffmpeg.wasm` for cutting/encoding, `fflate` for ZIP files, and bundled TrueType fonts for the captions. A small Node server (`server/index.mjs`) is included for YouTube links. It uses `yt-dlp` and `ffmpeg` to fetch and merge the video and captions, then sends one MP4 to the browser. Without a server, the app falls back to free public Piped relays. In both cases, clipping and rendering run on your device. See [YouTube links: what works and what does not](#youtube-links-what-works-and-what-does-not) and [The YouTube server](#the-youtube-server).
+
+---
+
+## What it does
+
+1. **Add a video.** Paste a YouTube link (watch, youtu.be, Shorts or live form), or drag and drop / pick an MP4, MOV, M4V or WebM. Uploaded files never leave the device.
+2. **Say what to look for and pick clips.** Answer “What should we look for in this video?”. If a YouTube transcript is available, CaptionCut searches it by word and builds clips around matching moments, with captions filled from the transcript. Or split evenly by clip length (15–35 s) or by number of clips (presets 3, 5, 10, 20 and 30, plus a custom count). Then trim, add, delete and edit clips and captions.
+3. **Choose font and style.** Pick from 8 bundled fonts, then set size, UPPERCASE, text colour, outline, background box and position.
+4. **Render, download all, share.** Encode clips on-device as H.264/AAC MP4s in **vertical 9:16 (720×1280, center crop)** or **original ratio** (up to 1280 px on the long side). All clips sit in one **clip library** grid, with **Download MP4** and **Share** on each card and a **Download all (.zip)** button for every rendered clip. The page also shows short posting steps for TikTok, Instagram Reels and YouTube Shorts.
+
+Clips shorter than 15 seconds are not allowed, and a video under 15 seconds is rejected with a clear message. A 76-second video at the default 30-second target becomes 3 clips of 25.3 seconds. For 20 clips the video must be at least 5:00 long; for 30 clips, at least 7:30. Long videos also have a minimum count so no clip is longer than 35 seconds (for example, a 10:20 video allows 18–41 clips, so the 20 and 30 presets are enabled and 3, 5 and 10 are disabled with an explanation).
+
+### YouTube links: what works and what does not
+
+- Paste a link and CaptionCut first asks the connected **CaptionCut YouTube server** (`/api/youtube/info`, then `/api/youtube/media`). The server uses `yt-dlp` to resolve the link, merges the video and audio into one MP4 with `ffmpeg`, and sends the MP4 and WebVTT captions to the browser. No paid API or API key is used.
+- If no server answers (for example on a static host, or when the server fails), the browser tries free public **Piped** API mirrors. The relays are run by volunteers, can be slow or offline, and YouTube blocks many of them. When every option fails, the app says so plainly and never pretends the link worked.
+- **YouTube still adds sign-in checks.** In testing on 27 December 2026, `yt-dlp` on this cloud server loaded `https://www.youtube.com/watch?v=dQw4w9WgXcQ` at 1280×720 with a manual English transcript. A TED talk (`iG9CE55wbtY`) first got “Sign in to confirm you're not a bot”; after adding real YouTube cookies in `YT_COOKIES`, that talk loaded too. YouTube blocks many data-centre IP addresses, so a server on your own computer or home network is often more likely to work than one on a cloud host. You can give the server YouTube cookies (see `YT_COOKIES` below). Cookies belong to an account; use them only in ways that follow YouTube's terms, and note that automated access can put that account at risk.
+- If a link still fails, download the video with a tool you trust **only if you own it or have permission to use it**, then use **Upload a file**. CaptionCut does not bypass YouTube's blocks.
+- The connected server (or the relay) sees the YouTube link. Uploaded files never go to the server or any relay.
+- Only finished videos work (live streams and premieres are rejected). The video must be at least 15 seconds and under 500 MB. Piped relays usually offer a single combined MP4 stream, often 360p. The server picks the highest **H.264 (AVC)** MP4 video + M4A audio up to `YT_MAX_HEIGHT` (default 720p) whose estimated size fits under 500 MB, merges them with ffmpeg, and caches the result for `YT_CACHE_TTL_MINUTES` (default 30). It skips AV1 and VP9 video because the browser ffmpeg engine cannot reliably decode AV1 (in testing, an AV1 stream failed in the browser with an AV1 decode error). Some older videos have H.264 only at a low resolution: the TED talk offered AI-upscaled AV1 up to 720p, but H.264 only at 320×240, so CaptionCut used 320×240. If the merged file is over 500 MB, the link is rejected with an explanation.
+- Subtitles are fetched from YouTube's caption tracks as WebVTT, through the server or the relay. English tracks are preferred (manual before auto-generated), then other languages (up to 4 tracks). Bracketed cues such as `[Music]` and `[Applause]`, and music-note symbols, are removed so they do not show as missing glyphs in caption fonts. If no caption track is found, the video still loads, with no transcript.
+- **Transcript matching is word-based, not AI.** The answer is split into keywords, with common question words removed and a small stemmer so “price”, “pricing” and “prices” can match. Every transcript line containing a keyword becomes a candidate moment. The app picks up to the requested number of non-overlapping clips, each 15–35 seconds long and placed around a matching line, with captions built from the transcript cues in that window. Each clip records why it was chosen (for example `Around 0:43 · matched "never", "gonna", "give", "up"`). Fewer matches or overlapping moments can produce fewer clips than asked; the app reports this.
+- Finding moments replaces all current clips and their captions. If the project already has captions, the app asks for confirmation first.
+- **No AI and no private listening:** transcripts only come from the caption track that YouTube supplies, through the server or the relay. Uploaded videos have no transcript, so the question stays a checklist and **Clip from here** lets you add a clip around the current preview moment.
+
+### Honest notes about captions
+
+- **CaptionCut does not use speech recognition.** It does not listen to your video. For a YouTube link with a caption track, the transcript (manual preferred over auto-generated) supplies the words and timing when you use **Find moments & build clips**. For everything else, you type or paste a script for each clip; the app splits it into short chunks (up to 7 words or 42 characters), keeps line breaks as caption boundaries, and spreads the captions across the clip in proportion to word count.
+- You can edit each caption's text, start and end time by hand. The app warns when captions overlap.
+- The live preview, the caption editor and the burned-in video use the same font files and style values.
+- Automatic, reliable speech transcription in every browser was judged too heavy and fragile for a zero-cost static app, so the app is explicit about being a text-timing editor instead.
+
+### Honest notes about sharing and posting
+
+- **Share** uses the Web Share API with an MP4 file when the browser supports file sharing (`navigator.share` + `navigator.canShare`). Many phones support it; many desktop browsers do not. If file sharing is not available, the app says so and points you to Download MP4.
+- CaptionCut **does not post to TikTok, Instagram or YouTube for you**. Posting automatically needs each platform's account and API, which is not free. The posting guide gives the current manual steps and links to each official upload page.
+
+### Honest notes about limits
+
+- Source files (uploaded or fetched from YouTube) must be **under 500 MB** and **at least 15 seconds**.
+- You get a memory warning in the editor when a video is **over 150 MB, over 3 minutes, or above 1080p**. The render step adds a warning when a project has **8 or more clips**. Very large, long or many-clip projects can exhaust browser memory. Keep the tab open and reload if needed.
+- YouTube link loading depends on YouTube's bot checks, and it may stop working without notice. A cloud server can be blocked even when the app itself works; add cookies or upload the file. Link loading adds server or relay time before editing: in testing, the server took about 4.1 s to read a link and 4.9 s to fetch and merge the 213 s video at 720p (28.6 MB) on the first request; cached repeats were immediate. With real cookies, the 1203 s TED talk took about 5.5–9 s to read and 15.7 s to fetch and merge 28.1 MB at 320×240, and one 29.4 s vertical clip rendered in 68 s. Free relays loaded a 360p file in 3–14 s when they worked. Piped relays can only use a progressive MP4, so their source is often 360p. The server selects only H.264 video, so old videos that offer H.264 only at a low resolution produce a softer vertical clip.
+- Rendering uses the **single-thread ffmpeg.wasm core** so it works on any static host without special cross-origin headers. Speed depends on your device. In testing, a 15 s clip at 640×360 finished in 12.5 s and a 16 s clip at 480×270 finished in 10.7 s, both including the 32 MB engine download. A 25.3 s 720×1280 clip and a full three-clip render also completed. A 20-clip batch (31 s each, 320×180, 30 fps, no captions) rendered and zipped successfully. Slower computers and phones will take longer.
+- **Download all (.zip)** builds the ZIP in browser memory with `fflate` at store level (MP4s are already compressed). It includes only clips that have been rendered. Packing 20 clips (19.5 MB) took about 0.8 s in testing; very large batches use extra memory for the archive.
+- The engine (about 32 MB) is downloaded once per page session from this site's own `/vendor/ffmpeg/` folder. It is not fetched from a CDN.
+- Previews need your browser to be able to play the source video. MP4 (H.264) and WebM are the safest inputs.
+- Rendered files and clips live in the current tab only. Reloading the page resets the project. Download the clips you want to keep.
+- The UI and rendering were tested in Chromium. Safari, Firefox and physical phones were not tested in this environment.
+
+---
+
+## Run it locally
+
+**Requirements:** Node.js `20.19+` or `22.12+` (needed by Vite 8), npm, and a modern browser. The project was built with Node 24.22.1. For YouTube links through the server you also need `yt-dlp` and `ffmpeg` on your PATH, or set `YT_DLP_PATH` and `FFMPEG_LOCATION`.
+
+### With the YouTube server (recommended)
+
+```bash
+npm install
+npm run server:setup   # downloads self-contained yt-dlp (about 41 MB) into server/bin/ (Linux and macOS)
+# Make sure ffmpeg is installed: ffmpeg -version
+npm run build
+npm start              # app + API at http://localhost:8787
+```
+
+Open <http://localhost:8787>. The Paste YouTube link tab shows “The CaptionCut YouTube server is connected”. The server serves `dist/` and the API from the same origin.
+
+For development with hot reload:
+
+```bash
+npm run server   # API on http://localhost:8787
+npm run dev      # Vite app on http://localhost:3000; /api is proxied to port 8787
+```
+
+- `server/bin/` is git-ignored. `yt-dlp` updates often; run `npm run server:setup` again to refresh it.
+- On Windows, download `yt-dlp.exe` from GitHub Releases and set `YT_DLP_PATH` to its path. The setup script supports Linux and macOS.
+- `npm install` runs a small `postinstall` script that copies the ffmpeg.wasm worker, core and WASM file into `public/vendor/ffmpeg/`. The dev, build and preview scripts also copy them before running, so the app never depends on a CDN.
+- Want a test video? Run `npm run test:video` to create `test-assets/test-video.mp4` (76 seconds, 640×360, H.264 + AAC, generated with ffmpeg). A copy is already included in `test-assets/`. The generator needs `ffmpeg` on your PATH.
+
+### Static app only
+
+```bash
+npm run build      # typecheck + Vite production build into dist/
+npm run preview    # serves dist/ at http://localhost:4173 (proxies /api to 8787 if a server runs)
+```
+
+`npm run build` was confirmed to pass with no TypeScript errors. The production output is a plain folder (`dist/`) of about 34 MB, mostly the ffmpeg.wasm engine. Without the Node server, YouTube links use free Piped relays and may fail often.
+
+---
+
+## The YouTube server
+
+`server/index.mjs` is a small Node 20+ HTTP server with no npm dependencies. It serves `dist/` and these endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/health` | Reports whether `yt-dlp` and `ffmpeg` are ready, the max height and the 500 MB limit. The app uses it to show whether a server is connected. |
+| `GET /api/youtube/info?v=<id>` | Reads the video with `yt-dlp --dump-single-json` (cached 10 minutes). Returns title, uploader, duration, chosen stream size/height, the merged-MP4 URL and up to 4 WebVTT caption tracks. Clear JSON errors for blocked, bad cookies, unavailable, live, too-short and no-stream cases. |
+| `GET /api/youtube/media?v=<id>` | Prepares the MP4 once (per-video lock), caches it under `YT_CACHE_DIR`, then streams it with `Content-Length` and Range support (`206`). Cached repeats are served from disk. |
+| `GET /api/youtube/subtitles?v=<id>&lang=<code>&auto=0\|1` | Proxies the chosen WebVTT caption track from YouTube. |
+
+- A request for `/api/youtube/media` waits until `yt-dlp` and `ffmpeg` finish merging; the browser then downloads the MP4 and checks it. In testing, the 213 s test video prepared in about 4.9 s (720p, 28.6 MB) and a Range request returned `206` with 100 bytes.
+- The server never renders clips. It only reads YouTube, merges, caches and streams. Clipping and caption burn-in still run in the browser with ffmpeg.wasm.
+- Only the 11-character video ID from the link is sent to the server. The server validates it before calling `yt-dlp`, and it calls `yt-dlp` without a shell.
+- The cache is deleted after `YT_CACHE_TTL_MINUTES` and trimmed to `YT_MAX_CACHE_MB`. Cookies are written to `YT_CACHE_DIR/cookies.txt` with mode 600 and are never logged. If a secrets store flattens `YT_COOKIES` into one line (for example, replacing line breaks with spaces), the server rebuilds the Netscape cookie rows when the tab fields are intact; unusable data returns `BAD_COOKIES`.
+- The server accepts only H.264 (`avc1`) video in an MP4 stream, plus M4A audio, because the browser ffmpeg engine cannot reliably decode AV1 (testing showed an AV1 stream failing with “Your platform doesn't suppport hardware accelerated AV1 decoding”). yt-dlp also needs a JavaScript runtime to solve YouTube signatures when cookies are used; the server passes `--js-runtimes node:<current Node binary>` automatically (Node is already required to run the server).
+
+### Server settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8787` | HTTP port. Render-style hosts set this automatically. |
+| `HOST` | `0.0.0.0` | Listen address. |
+| `YT_DLP_PATH` | `server/bin/yt-dlp`, then `yt-dlp` on PATH | Path to the yt-dlp binary. |
+| `FFMPEG_LOCATION` | ffmpeg on PATH | Passed to `yt-dlp --ffmpeg-location`. Use a folder or a binary path. |
+| `YT_MAX_HEIGHT` | `720` | Highest video height to fetch (144–2160). Lower uses less disk and time. |
+| `YT_COOKIES` | unset | Contents of a Netscape `cookies.txt` file exported from a YouTube session. The server writes it to a mode-600 file and passes `--cookies`. A value whose line breaks were flattened to spaces is rebuilt when possible; unusable data returns `BAD_COOKIES`. |
+| `YT_COOKIES_FILE` | unset | Path to an existing `cookies.txt` file instead of `YT_COOKIES`. |
+| `YT_PROXY` | unset | Optional proxy URL passed to `yt-dlp --proxy`. |
+| `YT_EXTRACTOR_ARGS` | unset | Extra `yt-dlp --extractor-args` value, for advanced use. |
+| `YT_CACHE_DIR` | `<tmp>/captioncut-youtube` | Folder for merged MP4s and cookies. |
+| `YT_CACHE_TTL_MINUTES` | `30` | How long a merged MP4 is reused. |
+| `YT_MAX_CACHE_MB` | `1536` | Cache size limit; oldest files are removed first. |
+| `YT_PREPARE_TIMEOUT_SECONDS` | `300` | Max time for `yt-dlp` to fetch and merge one video. |
+| `YT_INFO_TIMEOUT_SECONDS` | `45` | Max time for `yt-dlp` to read video information. |
+| `CORS_ORIGIN` | `*` | `Access-Control-Allow-Origin` for the API. Set it to your app origin if you host the API separately. |
+| `VITE_YOUTUBE_API_BASE` (build-time) | empty | Set when the static app and the server are on different origins (for example `https://api.example.com`). When empty, the app calls `/api/...` on its own origin. |
+
+**How to get cookies:** export `cookies.txt` in Netscape format from a browser where you are signed in to YouTube, using a cookie-export extension you trust. Put the file contents in `YT_COOKIES` (or mount the file and set `YT_COOKIES_FILE`). Cookies do not guarantee that YouTube's checks pass, and they expire. Keep cookies secret: do not commit them or paste them into chat. Use an account you can afford to lose, follow YouTube's terms, and only download videos you own or have permission to use.
+
+---
+
+## Deploy for free
+
+There are two free choices: deploy the app and the YouTube server together as one Render service (YouTube links use your server first), or deploy only the static `dist/` folder (YouTube links use free public relays).
+
+### Option A — Render Web Service (app + YouTube server)
+
+A `Dockerfile` is included. It installs Node 22, ffmpeg and the self-contained `yt-dlp_linux` binary (no Python needed), builds the app, and runs `server/index.mjs`.
+
+1. Push this project to a GitHub or GitLab repository.
+2. In Render, choose **New → Web Service** and connect the repository.
+3. Language/runtime: **Docker**. Render uses the included `Dockerfile`; the server listens on the `PORT` Render provides (the image defaults to `10000`).
+4. Health check path: `/api/health`.
+5. Add environment variables if needed: `YT_COOKIES` (optional), `YT_MAX_HEIGHT` (optional, default 720).
+6. Deploy and open the service URL. The app and `/api` share the same origin, so no extra settings are needed.
+7. Free instances sleep after inactivity. The first visit and the first video load will be slower.
+
+> The project source is at <https://github.com/owenmtoth-netizen/captioncut>; the first push is still pending a GitHub token with both `repo` and `workflow` scopes, because the repo includes `.github/workflows/deploy-pages.yml`. The Dockerfile content was tested in a `node:22-bookworm-slim` rootfs, not built with a Docker engine here. A live Render deploy is still pending: the saved `RENDER_API_KEY` returned HTTP 401 Unauthorized from Render's API, so a new key must be created in Render under Account Settings → API Keys and saved in the project secrets. Render servers use data-centre IPs, so YouTube may ask for a sign-in check; add `YT_COOKIES` as an environment variable in Render if that happens.
+
+### Option B — Netlify Drop (quickest, static only)
+
+1. Run `npm run build`.
+2. Open <https://app.netlify.com/drop>, sign in if Netlify asks, and drag the whole `dist/` folder onto the page.
+3. Netlify gives you a free HTTPS URL and keeps the site in your Netlify account.
+
+A `netlify.toml` is included if you connect a Git repository instead: build command `npm run build`, publish directory `dist`.
+
+### Option C — Cloudflare Pages
+
+1. Push this folder to a GitHub or GitLab repository.
+2. In the Cloudflare dashboard, go to **Workers & Pages → Create → Pages → Connect to Git**.
+3. Choose the repository and use these settings:
+   - Framework preset: **Vite** (or None)
+   - Build command: `npm run build`
+   - Build output directory: `dist`
+   - Node version: 20.19 or newer (for example `22`)
+4. Save and deploy. Cloudflare serves `.wasm` with the correct type automatically.
+
+### Option D — GitHub Pages
+
+1. Push the project to a GitHub repository with the default branch named `main`.
+2. In the repository, open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**.
+3. The included workflow at `.github/workflows/deploy-pages.yml` builds and deploys on every push to `main`. You can also run it manually from the Actions tab.
+4. Your site will be at `https://<your-user>.github.io/<repository>/`.
+
+Vite uses `base: "./"`, and the app resolves its fonts and engine files relative to the page, so the build also works from a sub-folder such as a GitHub Pages project site. `public/.nojekyll` is included so Pages serves every file.
+
+> I did not deploy to a live host or test GitHub Pages/Cloudflare from this environment. The build and preview output were tested locally; the steps above are the standard free deployment settings for this Vite build. Static hosts (Options B–D) have no `/api`, so YouTube links there use the free Piped relays only.
+
+---
+
+## How to use CaptionCut
+
+1. **Add a video** — use the **Upload a file** tab to drop or pick a video, or the **Paste YouTube link** tab to load a YouTube link. If a file is too short, unreadable, the wrong type or over 500 MB, an error explains why. YouTube links show loading progress, can be cancelled, and show a plain error with an upload fallback. The note under the link field says whether a CaptionCut YouTube server is connected or whether free public relays are used.
+2. **Clips & captions**
+   - **What should we look for in this video?** Type words or a phrase likely to be said in the video. With a transcript, **Find moments & build clips** replaces the clips with up to the requested number of transcript-matched clips and fills captions from the transcript. Without a transcript, the answer stays as a checklist.
+   - **Clip from here** (under the preview) adds a 30-second clip that starts 3 seconds before the preview's current time, then selects it. Use it while playing or after pausing on a moment you want.
+   - **By clip length** shows the target length slider (15–35 s). **By number of clips** shows presets **3, 5, 10, 20, 30** and a custom number field. Presets outside the allowed range for the video are disabled with an explanation. The allowed range keeps every clip 15–35 s: at least `ceil(duration/35)` and at most `floor(duration/15)` clips (capped at 120). The split button reads **Split into N clips** or **Re-split video** and asks for confirmation if you already added captions.
+   - **Clip tabs** switch between clips; **Add clip** creates another clip and selects it; **Delete clip** removes it while at least one remains (60 clips is the limit for manual adding).
+   - **Start / End sliders** trim the clip. Their min/max values change so the clip always stays 15–35 seconds. Caption times stretch proportionally when the clip length changes.
+   - **Script** — paste or type the words for this clip, then click **Split & time captions**. Line breaks stay as caption boundaries. Chunks are up to 7 words / 42 characters, and each caption gets a time slot proportional to its word count. Captions run from the start to the end of the clip.
+   - **Add one caption** adds a 2-second manual caption. Edit text, start and end times directly. A warning appears if captions overlap. Times are clamped to the clip.
+   - The **live preview** plays only inside the selected clip and shows captions at the right moment. Scrub the preview slider to check any caption. Clips built from a transcript show a “why this clip” note in the preview, editor and library.
+3. **Style**
+   - Fonts: **Bebas Neue, Anton, Poppins ExtraBold, Archivo Black, Bangers, Lobster, Playfair Display, Courier Prime** — all bundled in `public/fonts/`.
+   - Text: UPPERCASE on/off, size 28–78 px (relative to a 720 px wide output), 8 colour swatches plus a custom colour picker.
+   - Outline: on/off, thickness 1–9, three outline colours.
+   - Background box: on/off, opacity 20–100%, four box colours. The box is drawn behind the whole caption block.
+   - Position: Bottom (lower third, default), Middle or Top.
+   - The downloaded file uses the selected bundled TTF directly in ffmpeg's `drawtext` filter, so the burned-in font is the font you chose.
+4. **Render & share**
+   - Choose **Vertical 9:16** or **Original ratio**.
+   - Click **Render all** or **Render clip N**. **Cancel** stops the current render. Progress shows engine loading, video loading and encoding percent. Errors are shown in plain language.
+   - Every clip card sits in one **clip library** grid. When a clip is ready, preview it in its card, click **Download MP4**, or click **Share**. A card that is not rendered shows a **Render clip N** button.
+   - **Download all (.zip)** packs every rendered clip plus a `clips.txt` list (source, time ranges, sizes, captions, why each clip was chosen, and the current “look for” answer) into one ZIP file. If only some clips are rendered, the button says so and includes only the rendered clips; render all clips first to include every clip. It is disabled while rendering or while packing.
+   - Changing clips, captions, style or shape after rendering clears old results and shows a notice, so you always know to render again.
+   - Rendered filenames look like `my-video-clip-01-vertical-20s.mp4`. The ZIP name looks like `my-video-clips.zip`.
+
+### Output format
+
+- Container: MP4 (`mov,mp4,m4a,3gp,3g2,mj2`), fast-start (`moov` before `mdat`).
+- Video: H.264 **Main** profile, `yuv420p`, 30 fps.
+- Audio: AAC-LC, 48 kHz, stereo, 128 kbps. If the source has no audio, a silent AAC stereo track is added so the file is always H.264 + AAC.
+- Vertical 9:16: 720×1280, center-cropped (wide source loses equal amounts from both sides; a taller-than-9:16 source loses equal amounts from top and bottom).
+- Original ratio: keeps the source shape, scaled down only if needed so the long side is 1280 px or less.
+
+---
+
+## Verification performed
+
+Tests were run on **27 December 2026** against the **production build** (`npm run build`) in **headless Chromium 161**. The browser checks used `npm run preview` on port 3000, which proxies `/api` to the Node server on port 8787; API checks used direct HTTP requests to the Node server. Checks used 500 px and 1280 px viewport widths. A 390 px screenshot attempt was not usable because the embedded browser would not shrink its layout below 485 px; true 390 px phone layout was not verified. The video files below are in `test-artifacts/` in the working folder.
+
+Test videos:
+
+- `test-assets/test-video.mp4` — 76.0 s, 640×360, 30 fps, H.264 + AAC, made with ffmpeg's `testsrc2` and a sine tone.
+- `test-assets/test-video-long.mp4` — 620.0 s (10:20), 320×180, 15 fps, H.264 + AAC, same test pattern, used for the 20/30 clip tests.
+
+**Dockerfile check:** no Docker daemon is available on this machine. The Dockerfile steps were run with `udocker` 1.3.17 (a user-space container runner) in a real `node:22-bookworm-slim` rootfs, not with a Docker build. This caught a real problem: the general `yt-dlp` download is a Python script, but the Node image has no Python. The Dockerfile and setup script now download the self-contained `yt-dlp_linux` build (41.4 MB).
+
+**Cookies check:** real signed-in YouTube cookies were added later on 27 December 2026 and passed YouTube's sign-in check for the TED link; see the rows below. The dummy-cookie checks above still apply to invalid data.
+
+| Check | Result |
+| --- | --- |
+| Upload validation | A `.txt` file was rejected as "does not look like a video"; a `.json` file was rejected with the same message after the source-tab redesign. |
+| Auto-split | Default target 30 s → 3 clips of 25.3 s. Target 20 s → 4 clips of 19.0 s. Each clip stayed inside 15–35 s. |
+| Question panel | The “What should we look for in this video?” question appears in Step 2 for uploaded videos (no transcript → checklist hint) and for YouTube links with captions. |
+| YouTube link loading | `dQw4w9WgXcQ` (watch link, and again as `https://youtu.be/dQw4w9WgXcQ`) loaded in 3.2–13.9 s through `api.piped.private.coffee`: 640×360, 213.04 s, manual English transcript with 59 cleaned lines. The error state for a non-YouTube link works. |
+| YouTube blocked link (relays only, before the server) | A TED talk (`iG9CE55wbtY`) failed in 6.4 s with the honest “YouTube is blocking free relays… upload the video file” message; no editor was opened and nothing was faked. |
+| YouTube server health | `server/index.mjs` on port 8787 started with `yt-dlp 2026.12.12` and ffmpeg found. `/api/health` returned `{"ok":true,"service":"captioncut-youtube","ytDlp":"2026.12.12","ffmpeg":true,"maxHeight":720,"maxVideoMB":500}`. The app, served by `npm run preview` with `/api` proxied to port 8787, showed “The CaptionCut YouTube server is connected”. |
+| Server info and errors | `/api/youtube/info?v=dQw4w9WgXcQ` returned HTTP 200 in 4.1 s: 1280×720, 213 s, size estimate 29.9 MB, and 4 caption tracks (manual English first). An invalid ID returned HTTP 400. `/api/youtube/info?v=iG9CE55wbtY` returned HTTP 502 `YOUTUBE_BLOCKED` in 3.6 s with a plain server-blocked message. |
+| Server captions | Manual English VTT returned 4,263 bytes and auto-generated English VTT returned 14,807 bytes, both `text/vtt`. In the app, the manual track gave “Transcript ready” and supplied the captions for the clips below. |
+| Server media and Range | First request for `/api/youtube/media?v=dQw4w9WgXcQ` selected format `136+140` (720p, merged) and finished in 4.9 s, returning a 29,969,206-byte MP4. ffprobe: H.264 1280×720 at 25 fps + AAC, 213.09 s. A `Range: bytes=0-99` request returned HTTP 206 with `Content-Range: bytes 0-99/29969206` and 100 bytes; a cached repeat was served immediately. |
+| Browser load through server | Pasting the watch link into the app showed “Asking the CaptionCut YouTube server for this video…”, downloaded the 720p file, opened the editor with “Transcript ready”, and “never gonna give you up” built 5 clips of 26.6 s. |
+| Server YouTube render | Rendered clip 1 from the server-loaded video (vertical, 26.6 s, 10 captions, Bebas Neue): 720×1280, 6,905,285 bytes, H.264 + AAC, 10 captions burned in; finished in about 81 s including first engine load. Full decode exit 0. Frames at 10 s and 20 s were viewed and showed clean captions (“NEVER GONNA GIVE YOU UP”, “NEVER GONNA SAY GOODBYE”). Evidence: `test-artifacts/server-yt-clip-01.mp4`. |
+| Blocked link with server | In the browser, the TED talk link took 11.4 s: the server reported the sign-in block, relays also failed, and the app showed “YouTube blocked the server from fetching this video (sign-in check)… The free fallback relays could not load it either. Only use videos you have the right to clip.” No editor opened and the link stayed in the field. |
+| Server-off fallback | With the API server stopped (the preview proxy returned 502 for `/api/health`), the link tab showed “No YouTube server is connected…” and `dQw4w9WgXcQ` still loaded through a free public relay in 4.3 s with “Transcript ready”. |
+| Dockerfile lint | `hadolint 2.17.0` exits 0. First-pass warnings were fixed: the apt version-pin rule is ignored with a comment, `ffmpeg -version` is no longer piped, and `HEALTHCHECK` uses exec form. |
+| Dockerfile content in node:22-bookworm-slim | The first run failed: the general `yt-dlp` asset is a Python zipapp, and the image has no `python3`. After switching to `yt-dlp_linux` (41.4 MB ELF), the retest passed in Debian 12 / Node 22.24.0 (`amd64`): apt installed ffmpeg 5.1.9, ca-certificates and curl; `yt-dlp --version` returned 2026.12.12; `npm ci` and `npm run build` passed; the server listened on port 10000; health and the Dockerfile healthcheck command returned exit 0; `/` served the app (836 bytes HTML); info took 2.5 s; media merge took 3.7 s (29,969,207 bytes, H.264 1280×720 + AAC, 213.09 s); Range returned 206 with 100 bytes; captions returned 4,263 bytes. This was not a real Docker-engine build. |
+| Cookie plumbing | With a valid-format dummy `YT_COOKIES`, the server wrote `cache/cookies.txt` with mode 600 and yt-dlp read it: yt-dlp rewrote the file with YouTube visitor cookies (PREF, SOCS, YSC and others) next to `TEST_COOKIE`. With `YT_COOKIES_FILE`, yt-dlp added the same cookies to that file. Dummy cookies still got the sign-in check (`YOUTUBE_BLOCKED`). An invalid cookie file returns `BAD_COOKIES` (HTTP 500) with a clear message instead of claiming YouTube blocked the server. |
+| Real YouTube cookies | `YT_COOKIES` held 24 `.youtube.com` cookies, including the login cookies (`SID`, `HSID`, `SSID`, `APISID`, `SAPISID`, `__Secure-1PSID`, `__Secure-3PSID` and others). The secret store had flattened the file to one line with spaces, so the server now rebuilds the cookie rows; the file is written with mode 600. Before the fix, yt-dlp saw no cookies and returned the sign-in check. After the fix, the TED link passed the sign-in check. |
+| Node runtime for yt-dlp | With cookies, yt-dlp's signature solving failed until a JavaScript runtime was enabled (`WARNING: ... Signature solving failed`). The server now passes `--js-runtimes node:<current Node binary>`. After that, TED and `dQw4w9WgXcQ` returned real formats. |
+| TED link with cookies | `/api/youtube/info?v=iG9CE55wbtY` returned HTTP 200 in 5.5–9.0 s: “Do schools kill creativity? | Sir Ken Robinson | TED”, 1203 s, 4 caption tracks (manual English first). The English manual WebVTT was 30,848 bytes; first cue at 0:27.1, “Good morning. How are you?”. |
+| H.264-only stream selection | The first TED stream selected AV1 (960×720, format `398-sr+140-drc`, 94.7 MB), which loaded in the browser but failed to render because ffmpeg.wasm cannot decode AV1 (“Your platform doesn't suppport hardware accelerated AV1 decoding”). After limiting selection to H.264 MP4, TED picked `134+140-drc` at 320×240 (28.1 MB) and merged in 15.7 s. ffprobe: H.264 320×240 30 fps + AAC, 1203.47 s. `dQw4w9WgXcQ` still picked 720p. The browser error message now names an unsupported video codec instead of claiming out-of-memory. |
+| TED browser load and clips | Pasting the TED link in the app showed “The CaptionCut YouTube server is connected”, loaded the editor with “Transcript ready” and the long-video warning, and “creativity and schools” built 11 clips of 29.4 s with 11–13 captions each. |
+| TED browser render | Clip 1 (0:39–1:08, 29.4 s, 11 captions, Bebas Neue, vertical 720×1280) rendered in 68 s: 3,709,616 bytes, H.264 Main 720×1280 `yuv420p` + AAC-LC stereo, 29.37 s, full decode exit 0. Evidence: `test-artifacts/ted-clip-01.mp4` with frames at 10 s and 20 s. |
+| Render API key check | `RENDER_API_KEY` was present under the exact name and starts with `rnd_`, but `GET https://api.render.com/v1/users` and `/v1/owners` both returned HTTP 401 Unauthorized. A fresh Render API key created under Account Settings → API Keys is needed before the deploy can run. |
+| Render deploy | **Not completed.** The GitHub token worked (login `owenmtoth-netizen`, scope `repo`), and a new public repo was created at <https://github.com/owenmtoth-netizen/captioncut>. The push was refused because the token lacks the `workflow` scope needed for the included `.github/workflows/deploy-pages.yml` file. The saved Render API key was rejected with HTTP 401 on `/v1/users` and `/v1/owners`, so the Render service could not be created or tested. |
+| Transcript search | On the YouTube video, “never gonna give you up” built 5 non-overlapping clips of 26.6 s (default target 30 s), each around a matching line, with captions from the transcript (for example 10 captions on clip 1) and a visible reason like `Around 0:43 · matched "never", "gonna", "give", "up"`. A nonsense answer (“zzzz notinvideo”) showed an error and kept the existing clips; the confirmation dialog was accepted when clips already had captions. |
+| Transcript cleanup | Music-note and bracket cues were removed: caption texts contained no `♪`/`[]` characters, and a freshly rendered clip showed clean burned-in lyrics with no missing-glyph boxes. |
+| YouTube render | Clip 1 of the YouTube project (640×360, 26.6 s, 10 captions, Bebas Neue, original ratio) was downloaded as `new-yt-clean-clip-01.mp4` (2,121,876 bytes), decoded fully (exit 0), and frames at 3 s, 9 s and 15 s were viewed: captions burned in correctly. |
+| Clip count bounds | 76 s video: allowed 3–5, with 20 and 30 disabled and a hint explaining the 5:00/7:30 minimums. 213 s YouTube video: allowed 7–14, with 3/5/20/30 disabled and 10 enabled. 620 s video: allowed 18–41, with 3/5/10 disabled (titles explain why) and 20/30 enabled. |
+| 20 and 30 clip split | 620 s video: preset 20 → 20 clips of 31.0 s (Clip 1 `0:00–0:31`, clip 20 `9:49–10:20`); preset 30 → 30 clips of 20.7 s (Clip 1 `0:00–0:20`, clip 30 `9:59–10:20`); switching back to 20 split into 20 clips again. Every clip displayed a length inside 15–35 s. |
+| Clip from here | At 0:08 of clip 1 in the 620 s project, **Clip from here** added Clip 21 of 30.0 s (`0:05–0:35`) with reason `Marked at 0:08 in the preview`, selected it, and the render results were cleared with the “render again” notice. |
+| 20-clip library and ZIP | At 1280 px, all 20 rendered cards sat in one 4-column grid (`Download MP4`, `Share`, `Render again` per card) with a “many clips” warning before rendering. **Download all 20 clips (.zip)** produced `test-artifacts/new-20clips.zip` (20,426,883 bytes) in about 0.78 s: 20 MP4s plus `clips.txt`. The ZIP passed `unzip -t`; the 20 MP4s all decoded with exit 0; sampled clips were 320×180, H.264 + AAC, 31.0 s. |
+| 5-clip YouTube ZIP | Rendered 5 clips from the YouTube project and downloaded `rick-astley-never-gonna-give-you-up-offi-clips.zip` (8.5 MB) with 5 MP4s plus `clips.txt`; all 5 decoded and an extracted frame showed burned-in lyrics (before the music-symbol cleanup, which was then fixed and rechecked). A single rendered card also downloaded normally. |
+| Partial ZIP state | After rendering only 1 of 5 clips, the library button read “Download 1 of 5 rendered clips (.zip)” and a hint said to render all clips to include every clip; the ZIP button was disabled while nothing was rendered and while rendering. |
+| Trim limits | Clip 1 trimmed to 16.0 s, then 15.5 s; forcing start further was clamped at 15.0 s. Start/End slider min/max updated to keep 15–35 s. |
+| Captions | Script with `It's 9:30 — 50% done & ready! "Keep going," she said.` split into 6 timed captions. A manual caption was added, overlap warning appeared when it overlapped and cleared after moving it. Live preview showed captions at 0 s and 13 s. |
+| Fonts | All 8 font cards rendered in their own families and all bundled fonts reported loaded by `document.fonts`. |
+| Vertical render | Clip 1 (25.3 s, 8 captions, Bebas Neue, uppercase, white with black outline) rendered as **720×1280, 25.33 s, 2,732,565 bytes**. |
+| Original-ratio render | Trimmed 15.0 s clip (6 captions, Anton, mixed case, yellow text, black outline, navy 90% box, middle position, from source 1.0 s) rendered as **640×360, 15.0 s, 1,182,576 bytes** in **12.5 s including engine download**. |
+| Silent-source render | 16.0 s video with no audio track and 3 captions (Poppins ExtraBold) rendered as **480×270, 16.0 s, 649,829 bytes** in **10.7 s including engine download**. The result has AAC-LC 48 kHz stereo audio with mean/max volume −91 dB (silence). |
+| ffprobe checks | All three downloaded files: MP4, H.264 Main, `yuv420p`, AAC-LC 48 kHz stereo, 30 fps; `moov` atom before `mdat` (fast-start). |
+| Frame checks | Frames extracted from the downloaded files and viewed: captions are burned in at the expected times and positions, with the correct font, colours, outline and box. Wrapped lines, colons, percent signs, apostrophes, quotes, ampersands and em dashes all showed correctly. |
+| Full decode | `ffmpeg -v error -xerror -i <file> -map 0:v:0 -map 0:a:0 -f null -` exited 0 for all three downloaded files. |
+| Multi-clip render | "Render all" produced clips 1–3 (25.3 s each); clips without captions rendered cleanly without text. |
+| Cancel | Cancelling a re-render removed the progress panel, kept the earlier rendered result, and let the page continue normally. |
+| Share | With a stubbed Web Share API, the app passed a `video/mp4` File with the right name and byte size. With file sharing reported as unavailable, the app showed the "Download the MP4" fallback message. |
+| Result invalidation | Changing the shape after rendering cleared the old download links and showed the "render again" notice. |
+| Large-video warning | A 190 s test video showed 7 clips of about 27.1 s and the memory warning on the upload step and again in the editor. |
+| Responsive layout | Checked screenshots at 500 px (editor, style, export, landing) and 1280 px (landing, editor, style, export). No horizontal overflow at 1280 px. |
+
+Downloaded files and screenshots kept for reference:
+
+- `test-artifacts/downloaded-clip-01-vertical.mp4`
+- `test-artifacts/downloaded-clip-01-original-anton.mp4`
+- `test-artifacts/downloaded-clip-no-audio-poppins.mp4`
+- `test-artifacts/new-youtube-clips.zip` — 5-clip YouTube ZIP (before the music-symbol cleanup)
+- `test-artifacts/new-yt-clean-clip-01.mp4` and `new-yt-clean-frame-*.png` — clean YouTube caption render
+- `test-artifacts/new-20clips.zip` — 20-clip ZIP from the 620 s test video
+- `test-artifacts/server-yt-clip-01.mp4` (with `server-yt-clip-frame-10.png` and `server-yt-clip-frame-20.png`) — vertical clip rendered from the 720p server download, with clean burned-in captions
+- `test-artifacts/ted-clip-01.mp4` (with `ted-clip-frame-10.png` and `ted-clip-frame-20.png`) — vertical clip rendered from the TED link using real cookies
+- `test-artifacts/server-youtube-editor-500.png`, `server-youtube-moments-500.png`, `server-youtube-render-done-500.png`, `server-youtube-blocked-500.png` — server-mode browser screenshots
+- `test-artifacts/new-20clips-library-1280.png`, `new-editor-moments-clean.png`, `new-landing-desktop.png` and other `new-*` screenshots
+- Extracted frames are in `test-artifacts/frames/` and `test-artifacts/new-yt-*`.
+
+**Not tested:** a real Docker-engine build or a live Render deploy (the Dockerfile steps ran in a user-space `node:22-bookworm-slim` container, and the saved Render API key returned HTTP 401); rendering and zipping all 30 clips from a 30-clip split (the 30-clip split itself was verified); a YouTube video with only auto-generated captions; non-English transcripts; physical phones, Safari, Firefox, a real OS share sheet, or uploading the output to TikTok/Instagram/YouTube. The app was not deployed to a public host in this environment. YouTube checks and relays can change at any time. The real-cookie test used one TED link; cookies expire, and other videos or a different server IP may still get a sign-in check.
+
+---
+
+## Project structure
+
+```text
+.
+├── index.html
+├── package.json
+├── vite.config.ts
+├── tsconfig.json
+├── Dockerfile                           # app + YouTube server (Node 22, ffmpeg, yt-dlp)
+├── .dockerignore
+├── netlify.toml
+├── .github/workflows/deploy-pages.yml   # optional GitHub Pages deploy
+├── server/
+│   ├── index.mjs                        # static app + /api/youtube/* (yt-dlp, ffmpeg merge, cache)
+│   ├── install-yt-dlp.sh                # downloads server/bin/yt-dlp (Linux/macOS)
+│   └── bin/yt-dlp                       # generated, git-ignored
+├── public/
+│   ├── favicon.svg
+│   ├── .nojekyll
+│   ├── fonts/                           # 8 caption TTFs + 4 Poppins UI weights + licenses
+│   │   ├── SOURCES.md
+│   │   └── licenses/
+│   └── vendor/ffmpeg/                   # generated by scripts/copy-ffmpeg-assets.mjs
+├── scripts/
+│   ├── copy-ffmpeg-assets.mjs           # copies worker + single-thread core locally
+│   └── make-test-video.sh               # builds the 76 s ffmpeg test video
+├── src/
+│   ├── main.tsx                         # mounts React and injects @font-face rules
+│   ├── App.tsx                          # state, step flow, render orchestration
+│   ├── types.ts
+│   ├── styles.css
+│   ├── data/fonts.ts                    # bundled font definitions
+│   ├── lib/
+│   │   ├── captions.ts                  # script split, timing, overlaps, style defaults
+│   │   ├── clips.ts                     # length/count split plans, bounds, trim limits, output sizes
+│   │   ├── highlights.ts                # keyword search over transcripts → clip suggestions
+│   │   ├── youtube.ts                   # YouTube link parsing, server + relay loading, VTT transcript parsing
+│   │   ├── engine.ts                    # ffmpeg.wasm worker lifecycle and error messages
+│   │   ├── renderPlan.ts                # crop/scale, text wrapping, drawbox/drawtext graph
+│   │   ├── format.ts                    # time/size helpers
+│   │   └── video.ts                     # upload limits and large-video warning
+│   └── components/
+│       ├── UploadStep.tsx
+│       ├── EditorStep.tsx
+│       ├── Preview.tsx
+│       ├── StyleStep.tsx
+│       ├── ExportStep.tsx
+│       ├── PostGuide.tsx
+│       ├── Stepper.tsx
+│       └── Icon.tsx
+├── test-assets/
+│   ├── test-video.mp4                   # 76 s sample/test video
+│   └── test-video-long.mp4              # 620 s test video for 20/30 clip checks
+└── test-artifacts/                      # local verification downloads, ZIPs and screenshots (git-ignored)
+```
+
+### How rendering works
+
+1. `VideoEngine.ensureLoaded()` downloads `public/vendor/ffmpeg/` files from the site itself and starts one ffmpeg.wasm worker. The core is `@ffmpeg/core` 0.12.10 (single-thread), so no `SharedArrayBuffer` or COOP/COEP headers are needed.
+2. The source video is copied into the worker's file system once. A quick probe with `ffmpeg -i input` checks for an audio stream.
+3. For each clip, `buildRenderPlan()` builds a filter graph:
+   - crop (for 9:16) and scale to the output size, 30 fps, `yuv420p`;
+   - optional `drawbox` for the caption background;
+   - one `drawtext` filter per wrapped caption line, using `fontfile=font.ttf`, `textfile=cc_N.txt`, `expansion=none`, and `enable='between(t,start,end)'`.
+4. The bundled font TTF and caption text files are written into the worker just before encoding, so there is no escaping trouble with quotes, colons, percent signs or commas.
+5. ffmpeg encodes with `libx264` (Main, CRF 23, `veryfast`) and native `aac` (128 kbps, 48 kHz, stereo), with `-movflags +faststart`, then the MP4 is read back as a Blob and exposed through a Blob URL for preview, download and Share.
+
+The single worker stays loaded between renders. Editing clips, captions, style or shape revokes old result URLs and requires a re-render.
+
+### Updating ffmpeg.wasm
+
+Versions are pinned in `package.json` (`@ffmpeg/ffmpeg` and `@ffmpeg/core` both 0.12.10). If you bump them, make sure `scripts/copy-ffmpeg-assets.mjs` still points to the files in the new package layout, run `npm install`, and test a render. `public/vendor/ffmpeg/` is generated and git-ignored.
+
+---
+
+## Fonts and licenses
+
+All fonts are from the [Google Fonts repository](https://github.com/google/fonts) and are licensed under the SIL Open Font License 1.1. License texts are stored with the fonts in `public/fonts/licenses/`, and `public/fonts/SOURCES.md` lists each file and its source path.
+
+- Caption fonts: Bebas Neue, Anton, Poppins ExtraBold, Archivo Black, Bangers, Lobster, Playfair Display (variable file at Regular weight), Courier Prime Bold.
+- Interface fonts: Poppins Regular, Medium and SemiBold.
+
+The app itself uses React (MIT), Vite (MIT), `fflate` (MIT), `@ffmpeg/ffmpeg` (MIT) and `@ffmpeg/core` (GPL build of FFmpeg with libx264; see the package licenses for details). The optional server uses `yt-dlp` (Unlicense) and a separately installed `ffmpeg`; neither binary is committed to this repository. No remote font service, analytics or third-party API is called by the app. Network requests go to YouTube through the connected CaptionCut server (or through the optional free Piped relays) only when you paste a YouTube link.

@@ -1,0 +1,9 @@
+node_modules
+dist
+public/vendor/ffmpeg
+test-artifacts
+*.log
+.DS_Store
+
+server/bin
+.cache
