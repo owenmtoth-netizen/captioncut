@@ -24,6 +24,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY package*.json ./
+# The postinstall script needs its source file before npm ci runs.
+COPY scripts/copy-ffmpeg-assets.mjs ./scripts/copy-ffmpeg-assets.mjs
 RUN npm ci
 
 COPY . .
