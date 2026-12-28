@@ -527,7 +527,7 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
       // Filler before the payoff costs more than it adds, so the start line is
       // pulled as close to the payoff as the 15 second minimum allows.
       const peakValue = peakSentence.peakCue;
-      const weakCutoff = Math.max(0.85, peakValue * 0.5);
+      const weakCutoff = Math.max(0.2, peakValue * 0.5);
       let content = 0;
       let weakSeconds = 0;
       let firstStrongStart: number | null = null;
@@ -567,7 +567,7 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
       return {
         start: roundMs(clamp(startSentence.start, 0, duration)),
         end: roundMs(clamp(endSentence.end, 0, duration)),
-        score,
+        score: Math.max(0.01, score),
         reasonCueIndex: reasonSentence.peakCueIndex,
         reasonKind,
         tags,
@@ -575,7 +575,6 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
     };
 
     for (let peak = 0; peak < sentences.length; peak += 1) {
-      if (sentences[peak].peakCue < 0.6) continue;
       // Latest clean sentence start that still gives the clip 15 seconds.
       let first = peak;
       while (
@@ -626,18 +625,90 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
     return result;
   };
 
+  // Last resort: if no sentence window fits (for example a flat transcript
+  // with no clear sentence stops), cut plain 15–30 second blocks that start
+  // and end on captions, so a valid video never ends with an error.
+  const buildFallbackCandidates = (): BestCandidate[] => {
+    const result: BestCandidate[] = [];
+    const targetLength = clamp(duration / capacity, MIN_CLIP_SECONDS, Math.min(30, BEST_CLIP_MAX_SECONDS));
+    let cursorTime = 0;
+    while (cursorTime + MIN_CLIP_SECONDS <= duration + 0.001 && result.length < capacity) {
+      let start = cursorTime;
+      const nextCue = cues.find((cue) => cue.start >= cursorTime - 0.001);
+      if (nextCue && nextCue.start - cursorTime <= 3) start = nextCue.start;
+      const targetEnd = Math.min(duration, start + targetLength);
+      const minEnd = Math.min(duration, start + MIN_CLIP_SECONDS);
+      let end = targetEnd;
+      let snappedEnd: number | null = null;
+      for (const cue of cues) {
+        if (cue.end >= minEnd - 0.001 && cue.end <= Math.min(duration, targetEnd + 4)) snappedEnd = cue.end;
+      }
+      if (snappedEnd !== null && snappedEnd - start <= BEST_CLIP_MAX_SECONDS) end = snappedEnd;
+      end = Math.min(duration, end, start + BEST_CLIP_MAX_SECONDS);
+      if (end - start < MIN_CLIP_SECONDS - 0.001) {
+        if (duration - start >= MIN_CLIP_SECONDS - 0.001) end = start + MIN_CLIP_SECONDS;
+        else break;
+      }
+
+      let content = 0;
+      let peakCueIndex = -1;
+      let peakScore = -1;
+      const inside: number[] = [];
+      for (let cueIndex = 0; cueIndex < cues.length; cueIndex += 1) {
+        const cue = cues[cueIndex];
+        if (cue.end <= start + 0.02 || cue.start >= end - 0.02) continue;
+        content += attention[cueIndex].score;
+        inside.push(cueIndex);
+        if (attention[cueIndex].score > peakScore) {
+          peakScore = attention[cueIndex].score;
+          peakCueIndex = cueIndex;
+        }
+      }
+      if (peakCueIndex < 0) {
+        let nearest = 0;
+        for (let cueIndex = 0; cueIndex < cues.length; cueIndex += 1) {
+          if (cues[cueIndex].start <= start) nearest = cueIndex;
+        }
+        peakCueIndex = nearest;
+      }
+      inside.sort((a, b) => attention[b].score - attention[a].score);
+      const tags: string[] = [];
+      for (const cueIndex of inside.slice(0, 3)) {
+        for (const tag of attention[cueIndex].tags) {
+          if (!tags.includes(tag)) tags.push(tag);
+        }
+      }
+      result.push({
+        start: roundMs(clamp(start, 0, duration)),
+        end: roundMs(clamp(end, 0, duration)),
+        score: Math.max(0.01, content),
+        reasonCueIndex: peakCueIndex,
+        reasonKind: "peak",
+        tags,
+      });
+      cursorTime = end;
+    }
+    return result;
+  };
+
   // Prefer starts and ends at real sentence stops and clear pauses. Fall back
-  // to every sentence boundary only when captions have no punctuation at all.
+  // to every sentence boundary, then to plain caption blocks, when captions
+  // have no clear sentence stops at all.
   let candidates = buildCandidates(true, true);
   if (candidates.length === 0) candidates = buildCandidates(true, false);
   if (candidates.length === 0) candidates = buildCandidates(false, false);
+  if (candidates.length === 0) candidates = buildFallbackCandidates();
   if (candidates.length === 0) {
     return empty("Could not find clear sentences long enough for a 15–35 second clip.");
   }
 
   // Drop weak windows so the finder returns fewer clips instead of filler.
+  // The floor stays below the best score, so at least one clip always remains.
   const bestScore = candidates.reduce((best, candidate) => Math.max(best, candidate.score), 0);
-  const floor = Math.max(QUALITY_FLOOR_MINIMUM, bestScore * QUALITY_FLOOR_RATIO);
+  const floor =
+    bestScore > QUALITY_FLOOR_MINIMUM
+      ? Math.max(bestScore * QUALITY_FLOOR_RATIO, QUALITY_FLOOR_MINIMUM)
+      : bestScore - Math.abs(bestScore) * (1 - QUALITY_FLOOR_RATIO);
   const pool = candidates.filter((candidate) => candidate.score >= floor);
 
   // Weighted interval scheduling with an upper clip limit: pick the set of
@@ -691,7 +762,8 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
     return picked;
   };
 
-  const chosen = selectCandidates(pool);
+  let chosen = selectCandidates(pool);
+  if (chosen.length === 0) chosen = buildFallbackCandidates();
   if (chosen.length === 0) {
     return empty("Could not find clear sentences long enough for a 15–35 second clip.");
   }
