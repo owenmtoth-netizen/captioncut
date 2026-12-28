@@ -26,7 +26,7 @@ import {
   planCountSplit,
   rescaleCaptionsToDuration,
 } from "./lib/clips";
-import { buildHighlightClips } from "./lib/highlights";
+import { buildBestMomentClips, buildHighlightClips } from "./lib/highlights";
 import { getLargeVideoWarning } from "./lib/video";
 import { VideoEngine } from "./lib/engine";
 import { MIN_CLIP_SECONDS, clamp, fileBaseName, formatClock, formatSeconds, makeId, roundMs } from "./lib/format";
@@ -235,6 +235,42 @@ export default function App() {
     setFocusFeedback({
       kind: "success",
       text: `Built ${plan.clips.length} ${clipWord} for ${termList}. Each clip is ${formatSeconds(plan.clipLength)} long and is placed around a matching transcript line, with captions from the transcript.${shortfall}`,
+    });
+  }
+
+  function handleFindBestMoments() {
+    if (!video) return;
+    const transcript = video.youtube?.transcript ?? [];
+    if (transcript.length === 0) {
+      setFocusFeedback({
+        kind: "error",
+        text: "This video has no English transcript, so CaptionCut cannot rank its moments. Use “Clip from here” in the preview, or split by length or count below.",
+      });
+      return;
+    }
+    const hasWork = clips.some((clip) => clip.script.trim().length > 0 || clip.captions.length > 0);
+    if (
+      hasWork &&
+      !window.confirm("Finding the best moments replaces all clips and their captions. Do you want to continue?")
+    ) {
+      return;
+    }
+
+    const plan = buildBestMomentClips({ transcript, duration: video.duration });
+    if (plan.error || plan.clips.length === 0) {
+      setFocusFeedback({ kind: "error", text: plan.error ?? "No clips could be built from this transcript." });
+      return;
+    }
+
+    setClips(plan.clips);
+    setSelectedClipId(plan.clips[0].id);
+    const shortfall =
+      plan.clips.length < plan.requestedCount
+        ? ` This video can fit ${plan.capacity} clips of 15 seconds or more. For ${plan.requestedCount} best moments, use a video of at least 7:30.`
+        : "";
+    setFocusFeedback({
+      kind: "success",
+      text: `Picked the best ${plan.clips.length} moments, ranked strongest first. Each clip is ${formatSeconds(plan.minLength)}–${formatSeconds(plan.maxLength)} long, so every clip stays under 35 seconds, with captions from the transcript. Ranking uses transcript cues such as hooks, questions, reactions, strong words and fast speech. It does not listen to audio or use AI.${shortfall}`,
     });
   }
 
@@ -590,6 +626,7 @@ export default function App() {
               focusQuestion={focusQuestion}
               onFocusQuestionChange={handleFocusQuestionChange}
               onFindMoments={handleFindMoments}
+              onFindBestMoments={handleFindBestMoments}
               focusFeedback={focusFeedback}
               onClipFromTime={handleClipFromTime}
               onSelectClip={setSelectedClipId}

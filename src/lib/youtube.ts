@@ -203,12 +203,22 @@ function decodeEntities(text: string): string {
 function cleanCueLine(raw: string): string {
   return decodeEntities(raw.replace(/<[^>]*>/g, ""))
     .replace(/\u00a0/g, " ")
+    // YouTube marks a speaker change with ">>". It is not spoken words.
+    .replace(/(^|\s)>>\s*/g, " ")
     // Caption styles such as [Music] or [Applause] are not spoken words, and
     // music notes are missing from some bundled fonts, so drop both.
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/[\u2669-\u266c\u{1f3b5}\u{1f3b6}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Keep a small hint when a caption track marks laughter or screaming, so the moment finder can rank it. */
+function cueSignal(raw: string): number {
+  const text = decodeEntities(raw.replace(/<[^>]*>/g, "")).toLowerCase();
+  if (/\[(?:laughter|laughing|laughs|screaming|screams?|cheering|cheers|applause)\]/.test(text)) return 3;
+  if (/\[(?:shouting|gasps?|crying|singing|music|dancing)\]/.test(text)) return 1;
+  return 0;
 }
 
 /**
@@ -218,7 +228,7 @@ function cleanCueLine(raw: string): string {
  */
 export function parseVtt(vtt: string): TranscriptCue[] {
   const blocks = vtt.replace(/\r\n?/g, "\n").split(/\n{2,}/);
-  const rawCues: Array<{ start: number; end: number; lines: string[] }> = [];
+  const rawCues: Array<{ start: number; end: number; lines: string[]; signal: number }> = [];
 
   for (const block of blocks) {
     const lines = block.split("\n");
@@ -229,12 +239,11 @@ export function parseVtt(vtt: string): TranscriptCue[] {
     const start = parseTimestamp(startPart.trim().split(/\s+/)[0]);
     const end = parseTimestamp(endPart.trim().split(/\s+/)[0]);
     if (start === null || end === null || end <= start) continue;
-    const textLines = lines
-      .slice(timingIndex + 1)
-      .map(cleanCueLine)
-      .filter((line) => line.length > 0);
+    const rawTextLines = lines.slice(timingIndex + 1);
+    const textLines = rawTextLines.map(cleanCueLine).filter((line) => line.length > 0);
     if (textLines.length === 0) continue;
-    rawCues.push({ start, end, lines: textLines });
+    const signal = Math.max(0, ...rawTextLines.map(cueSignal));
+    rawCues.push({ start, end, lines: textLines, signal });
   }
 
   rawCues.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -254,7 +263,7 @@ export function parseVtt(vtt: string): TranscriptCue[] {
     if (previous && start < previous.end - 0.04) start = previous.end;
     if (end - start < 0.05) continue;
     if (previous && Math.abs(start - previous.start) < 0.01 && previous.text === text) continue;
-    cues.push({ start, end, text });
+    cues.push({ start, end, text, ...(raw.signal > 0 ? { signal: raw.signal } : {}) });
     if (cues.length >= 6000) break;
   }
 

@@ -26,6 +26,8 @@ export type TranscriptCue = {
   /** Seconds from the start of the source video. */
   end: number;
   text: string;
+  /** Strength of sound or reaction tags in the caption track (for example [laughter] or [screaming]). */
+  signal?: number;
 };
 
 export type YouTubeInfo = {

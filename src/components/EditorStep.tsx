@@ -25,6 +25,7 @@ import {
   planCountSplit,
 } from "../lib/clips";
 import { clamp, formatClock, formatSeconds } from "../lib/format";
+import { MAX_BEST_MOMENTS, getBestMomentCapacity } from "../lib/highlights";
 import { Icon } from "./Icon";
 import { Preview } from "./Preview";
 
@@ -46,6 +47,7 @@ type EditorStepProps = {
   focusQuestion: string;
   onFocusQuestionChange: (value: string) => void;
   onFindMoments: () => void;
+  onFindBestMoments: () => void;
   focusFeedback: FocusFeedback | null;
   onClipFromTime: (absoluteTime: number) => void;
   onSelectClip: (clipId: string) => void;
@@ -82,6 +84,7 @@ export function EditorStep({
   focusQuestion,
   onFocusQuestionChange,
   onFindMoments,
+  onFindBestMoments,
   focusFeedback,
   onClipFromTime,
   onSelectClip,
@@ -113,6 +116,7 @@ export function EditorStep({
   const canAddClip = createExtraClip(clips, video.duration) !== null && clips.length < MAX_CLIPS;
   const hasTranscript = Boolean(video.youtube && video.youtube.transcript.length > 0);
   const transcript = video.youtube?.transcript ?? [];
+  const bestMomentCapacity = getBestMomentCapacity(video.duration);
 
   const handleSplitScript = () => {
     const problem = validateScript(selectedClip.script);
@@ -196,9 +200,26 @@ export function EditorStep({
               )}
             </div>
             <p className="panel-lead">
-              Answer in your own words. When the video has a transcript, CaptionCut searches it for those words and
-              builds clips around matching moments, with captions filled from the transcript itself.
+              Let CaptionCut rank the whole transcript for you, or search for words you want to hear. The best-moments
+              button picks up to {MAX_BEST_MOMENTS} separate clips that stay under 35 seconds. Every clip gets captions
+              from the transcript.
             </p>
+            {hasTranscript && (
+              <div className="focus-best-row">
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={onFindBestMoments}
+                  data-testid="find-best-moments-button"
+                >
+                  <Icon name="sparkles" size={18} /> Find the best {bestMomentCapacity} moments
+                </button>
+                <span className="hint">
+                  Ranks hooks, questions, reactions, strong words and fast speech in the transcript. No AI and no audio
+                  listening.
+                </span>
+              </div>
+            )}
             <form
               className="focus-form"
               onSubmit={(event) => {
@@ -212,7 +233,11 @@ export function EditorStep({
                   type="text"
                   autoComplete="off"
                   maxLength={240}
-                  placeholder={'For example: pricing, guarantee, or "never gonna"'}
+                  placeholder={
+                    hasTranscript
+                      ? 'Or type words to search, such as pricing, guarantee, or "never gonna"'
+                      : "Type words to look for (needs a transcript)"
+                  }
                   value={focusQuestion}
                   onChange={(event) => onFocusQuestionChange(event.target.value)}
                   data-testid="focus-question"
@@ -220,11 +245,11 @@ export function EditorStep({
                 {hasTranscript && (
                   <button
                     type="submit"
-                    className="btn primary"
+                    className="btn secondary"
                     disabled={!focusQuestion.trim()}
                     data-testid="find-moments-button"
                   >
-                    <Icon name="sparkles" size={18} /> Find moments &amp; build clips
+                    <Icon name="captions" size={18} /> Search these words
                   </button>
                 )}
               </div>
@@ -233,9 +258,10 @@ export function EditorStep({
             {hasTranscript ? (
               <p className="hint transcript-hint" data-testid="transcript-hint">
                 <Icon name="captions" size={15} />
-                Transcript: {video.youtube?.transcriptLabel ?? "Captions"} · {transcript.length} lines. Matching is
-                word-based, so use words that are likely to be said in the video. The clip count setting below sets the
-                maximum number of moments.
+                Transcript: {video.youtube?.transcriptLabel ?? "Captions"} · {transcript.length} lines.{" "}
+                {`“Find the best ${bestMomentCapacity} moments” ranks the whole transcript and uses its own count. Word search uses the matching words and the clip count setting below.`}
+                {bestMomentCapacity < MAX_BEST_MOMENTS &&
+                  ` This video can fit ${bestMomentCapacity} clips of 15 seconds or more. For ${MAX_BEST_MOMENTS} moments, use a video of at least 7:30.`}
               </p>
             ) : (
               <p className="hint transcript-hint" data-testid="focus-no-transcript">
@@ -543,9 +569,10 @@ export function EditorStep({
                 data-testid="script-input"
               />
               <p className="hint">
-                Captions are not transcribed from audio. For videos with a transcript, “Find moments” fills captions from
-                the real caption timing. Otherwise, this app takes your words, splits them into short chunks (up to 7
-                words or 42 characters), and spreads them across the clip by word count. Adjust any time below.
+                Captions are not transcribed from audio. For videos with a transcript, “Find the best moments” and word
+                search fill captions from the real caption timing. Otherwise, this app takes your words, splits them
+                into short chunks (up to 7 words or 42 characters), and spreads them across the clip by word count.
+                Adjust any time below.
               </p>
               <div className="button-row">
                 <button type="button" className="btn primary" onClick={handleSplitScript} data-testid="split-script-button">
@@ -583,7 +610,7 @@ export function EditorStep({
                   <Icon name="captions" size={22} />
                   <p>
                     No captions yet. Paste a script above and press “Split &amp; time captions”, add one by hand, or use
-                    “Find moments” for a video with a transcript.
+                    “Find the best moments” or word search for a video with a transcript.
                   </p>
                 </div>
               ) : (

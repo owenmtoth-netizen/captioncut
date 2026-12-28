@@ -2679,6 +2679,23 @@ textarea:focus {
   margin-top: 0.7rem;
 }
 
+.focus-best-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.9rem;
+  margin: 0 0 0.9rem;
+  padding: 0.8rem;
+  border: 1px solid #f3d6c6;
+  border-radius: 16px;
+  background: #fff7f1;
+}
+
+.focus-best-row .hint {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
 .inline-message.is-success {
   background: var(--mint);
   border-color: #bfe3d3;
@@ -2996,6 +3013,10 @@ textarea:focus {
   }
 
   .url-row .btn {
+    width: 100%;
+  }
+
+  .focus-best-row .btn {
     width: 100%;
   }
 

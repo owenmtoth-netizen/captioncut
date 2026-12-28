@@ -569,7 +569,8 @@ export function UploadStep({ video, onVideoReady, onContinue }: UploadStepProps)
             <h3>Captions you control</h3>
             <p>
               CaptionCut does not listen to your video and does not use speech recognition. For a YouTube link with
-              captions, the transcript gives the words and timing when you use “Find moments”. For any video, you can
+              captions, the transcript gives the words and timing when you use “Find the best moments” or search it for
+              words. For any video, you can
               paste or type a script, and the app splits it into short captions and spreads them across the clip. Then you
               can edit any caption or time by hand. This works reliably in every browser and needs no model download.
             </p>
