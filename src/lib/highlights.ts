@@ -332,12 +332,52 @@ const PAUSE_SPLIT_SECONDS = 0.85;
 const CLEAR_PAUSE_SECONDS = 0.4;
 const CONTINUATION_END = /\b(and|but|so|because|or|that|to|with|if|when|then|the|a|an|of|in|on|for|at|is|are|was|were|than|like|as|by|from|my|your|his|her|their|our|it|this|these|those|i|we|they|he|she|you)$/i;
 
+/**
+ * Auto-generated captions often have no punctuation at all, and their cues
+ * stop in the middle of a phrase. These word lists help find the places where
+ * one thought ends and the next one starts.
+ *
+ * A line that ends on one of these words is not finished yet.
+ */
+const DANGLING_END_WORDS = new Set(
+  (
+    "a an the and or but so because if when while as than that which who whose whom to of in on at by for with from " +
+    "about into over after before between under up down out off is am are was were be been being have has had do does " +
+    "did will would could should can may might must not my your his her its our their this these those there here very " +
+    "just like get got im i m s t d re ve ll don doesn didn isn aren wasn weren won couldn wouldn shouldn haven hasn " +
+    "hadn ain he she they we you it him them us then all gonna wanna gotta tryna kinda sorta say uh um "
+  ).split(/\s+/),
+);
+
+/** A cue that opens with one of these words can start a new thought. */
+const CLAUSE_STARTER_WORDS = new Set(
+  (
+    "and but so then now okay ok alright all look listen wait yeah yes no well oh bro guys dude also finally however " +
+    "luckily unfortunately meanwhile basically actually plus anyway anyways first second third next later after afterwards " +
+    "when once while if because what why how who that there who i you we he she they this that these those there " +
+    "someone somebody nobody everyone everything people it its let"
+  ).split(/\s+/),
+);
+
 /** True when a line does not finish the thought (it ends on a comma or a joining word). */
 function endsMidThought(text: string): boolean {
   const clean = text.trim().replace(/["'”’)\]]+$/, "").trim();
   if (!clean) return false;
   if (/[,;:\-–—]$/.test(clean)) return true;
   return CONTINUATION_END.test(clean);
+}
+
+/**
+ * True when the boundary between two captions without punctuation looks like
+ * the end of one thought and the start of another: the first line ends on a
+ * content word and the next line opens with a word that can start a clause.
+ */
+function isClauseBoundary(current: TranscriptCue, next: TranscriptCue): boolean {
+  const endWords = tokenize(current.text);
+  const nextWords = tokenize(next.text);
+  if (endWords.length === 0 || nextWords.length === 0) return false;
+  if (DANGLING_END_WORDS.has(endWords[endWords.length - 1])) return false;
+  return CLAUSE_STARTER_WORDS.has(nextWords[0]);
 }
 
 /**
@@ -351,12 +391,19 @@ function buildSentences(cues: TranscriptCue[], attention: CueAttention[]): Sente
   while (index < cues.length) {
     const first = index;
     let last = index;
+    let clauseBreak = false;
     while (last + 1 < cues.length) {
       const current = cues[last];
       const next = cues[last + 1];
       const gap = next.start - current.end;
       if (isTerminalCue(current.text)) break;
       if (gap > PAUSE_SPLIT_SECONDS) break;
+      // Without punctuation, a content word followed by a clause starter
+      // is the most likely place where one thought ends.
+      if (isClauseBoundary(current, next) && current.end - cues[first].start >= 1.5) {
+        clauseBreak = true;
+        break;
+      }
       const nextDuration = next.end - cues[first].start;
       if (nextDuration >= MAX_SENTENCE_SECONDS) {
         if (nextDuration >= MAX_SENTENCE_STRETCH_SECONDS || !endsMidThought(current.text)) break;
@@ -393,19 +440,15 @@ function buildSentences(cues: TranscriptCue[], attention: CueAttention[]): Sente
       tags,
       terminal,
       hardStart: false,
-      hardEnd: terminal || pauseAfter || last === cues.length - 1,
+      hardEnd: terminal || pauseAfter || clauseBreak || last === cues.length - 1,
     });
     index = last + 1;
   }
 
+  // A sentence starts cleanly when the sentence before it ended cleanly.
   for (let sentenceIndex = 0; sentenceIndex < sentences.length; sentenceIndex += 1) {
     const sentence = sentences[sentenceIndex];
-    if (sentenceIndex === 0) {
-      sentence.hardStart = true;
-    } else {
-      const previous = sentences[sentenceIndex - 1];
-      sentence.hardStart = previous.terminal || sentence.start - previous.end > CLEAR_PAUSE_SECONDS;
-    }
+    sentence.hardStart = sentenceIndex === 0 || sentences[sentenceIndex - 1].hardEnd;
   }
 
   return sentences;
