@@ -201,8 +201,8 @@ export function EditorStep({
             </div>
             <p className="panel-lead">
               Let CaptionCut rank the whole transcript for you, or search for words you want to hear. The best-moments
-              button picks up to {MAX_BEST_MOMENTS} separate clips that stay under 35 seconds. Every clip gets captions
-              from the transcript.
+              button picks up to {MAX_BEST_MOMENTS} separate clips that stay under 35 seconds. Each clip starts and ends
+              on a full sentence, and clips can have different lengths. Every clip gets captions from the transcript.
             </p>
             {hasTranscript && (
               <div className="focus-best-row">
@@ -212,7 +212,7 @@ export function EditorStep({
                   onClick={onFindBestMoments}
                   data-testid="find-best-moments-button"
                 >
-                  <Icon name="sparkles" size={18} /> Find the best {bestMomentCapacity} moments
+                  <Icon name="sparkles" size={18} /> Find the best moments
                 </button>
                 <span className="hint">
                   Ranks hooks, questions, reactions, strong words and fast speech in the transcript. No AI and no audio
@@ -259,9 +259,9 @@ export function EditorStep({
               <p className="hint transcript-hint" data-testid="transcript-hint">
                 <Icon name="captions" size={15} />
                 Transcript: {video.youtube?.transcriptLabel ?? "Captions"} · {transcript.length} lines.{" "}
-                {`“Find the best ${bestMomentCapacity} moments” ranks the whole transcript and uses its own count. Word search uses the matching words and the clip count setting below.`}
+                {`“Find the best moments” ranks the whole transcript and uses its own count. Word search uses the matching words and the clip count setting below.`}
                 {bestMomentCapacity < MAX_BEST_MOMENTS &&
-                  ` This video can fit ${bestMomentCapacity} clips of 15 seconds or more. For ${MAX_BEST_MOMENTS} moments, use a video of at least 7:30.`}
+                  ` This video can fit up to ${bestMomentCapacity} clips of 15 seconds or more. For ${MAX_BEST_MOMENTS} moments, use a video of at least 7:30.`}
               </p>
             ) : (
               <p className="hint transcript-hint" data-testid="focus-no-transcript">

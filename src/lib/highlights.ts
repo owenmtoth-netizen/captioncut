@@ -236,10 +236,6 @@ function countMatches(text: string, pattern: RegExp): number {
   return text.match(pattern)?.length ?? 0;
 }
 
-function uniqueNumbers(values: number[]): number[] {
-  return Array.from(new Set(values.map((value) => Math.round(value * 1000) / 1000)));
-}
-
 function shortQuote(text: string): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= 58) return clean;
@@ -303,16 +299,120 @@ type BestCandidate = {
   start: number;
   end: number;
   score: number;
-  reasonIndex: number;
+  reasonCueIndex: number;
   reasonKind: "hook" | "peak";
   tags: string[];
-  /** True when both ends sit on caption boundaries. */
-  aligned: boolean;
 };
 
 function isTerminalCue(text: string): boolean {
   return /[.!?…]["'”’)\]]*$/.test(text.trim());
 }
+
+/** A full spoken sentence. Clips start and end on these, never mid-sentence. */
+type Sentence = {
+  start: number;
+  end: number;
+  firstCue: number;
+  lastCue: number;
+  total: number;
+  peakCue: number;
+  peakCueIndex: number;
+  tags: string[];
+  /** True when the sentence ends on real punctuation. */
+  terminal: boolean;
+  /** True when this sentence starts after a full stop, a clear pause or the start of the video. */
+  hardStart: boolean;
+  /** True when this sentence ends on real punctuation, a clear pause or the end of the video. */
+  hardEnd: boolean;
+};
+
+const MAX_SENTENCE_SECONDS = 12;
+const MAX_SENTENCE_STRETCH_SECONDS = 16;
+const PAUSE_SPLIT_SECONDS = 0.85;
+const CLEAR_PAUSE_SECONDS = 0.4;
+const CONTINUATION_END = /\b(and|but|so|because|or|that|to|with|if|when|then|the|a|an|of|in|on|for|at|is|are|was|were|than|like|as|by|from|my|your|his|her|their|our|it|this|these|those|i|we|they|he|she|you)$/i;
+
+/** True when a line does not finish the thought (it ends on a comma or a joining word). */
+function endsMidThought(text: string): boolean {
+  const clean = text.trim().replace(/["'”’)\]]+$/, "").trim();
+  if (!clean) return false;
+  if (/[,;:\-–—]$/.test(clean)) return true;
+  return CONTINUATION_END.test(clean);
+}
+
+/**
+ * Group caption cues into full sentences. A new sentence starts after . ! ? …,
+ * after a clear pause in speech, or at the start of the video. Long speech
+ * without punctuation is split at a comma or joining word when possible.
+ */
+function buildSentences(cues: TranscriptCue[], attention: CueAttention[]): Sentence[] {
+  const sentences: Sentence[] = [];
+  let index = 0;
+  while (index < cues.length) {
+    const first = index;
+    let last = index;
+    while (last + 1 < cues.length) {
+      const current = cues[last];
+      const next = cues[last + 1];
+      const gap = next.start - current.end;
+      if (isTerminalCue(current.text)) break;
+      if (gap > PAUSE_SPLIT_SECONDS) break;
+      const nextDuration = next.end - cues[first].start;
+      if (nextDuration >= MAX_SENTENCE_SECONDS) {
+        if (nextDuration >= MAX_SENTENCE_STRETCH_SECONDS || !endsMidThought(current.text)) break;
+      }
+      last += 1;
+    }
+
+    let total = 0;
+    let peakCue = -1;
+    let peakCueIndex = first;
+    const tags: string[] = [];
+    for (let cueIndex = first; cueIndex <= last; cueIndex += 1) {
+      const cueScore = attention[cueIndex].score;
+      total += cueScore;
+      if (cueScore > peakCue) {
+        peakCue = cueScore;
+        peakCueIndex = cueIndex;
+      }
+      for (const tag of attention[cueIndex].tags) {
+        if (!tags.includes(tag)) tags.push(tag);
+      }
+    }
+
+    const terminal = isTerminalCue(cues[last].text);
+    const pauseAfter = last + 1 < cues.length ? cues[last + 1].start - cues[last].end > CLEAR_PAUSE_SECONDS : true;
+    sentences.push({
+      start: cues[first].start,
+      end: cues[last].end,
+      firstCue: first,
+      lastCue: last,
+      total,
+      peakCue,
+      peakCueIndex,
+      tags,
+      terminal,
+      hardStart: false,
+      hardEnd: terminal || pauseAfter || last === cues.length - 1,
+    });
+    index = last + 1;
+  }
+
+  for (let sentenceIndex = 0; sentenceIndex < sentences.length; sentenceIndex += 1) {
+    const sentence = sentences[sentenceIndex];
+    if (sentenceIndex === 0) {
+      sentence.hardStart = true;
+    } else {
+      const previous = sentences[sentenceIndex - 1];
+      sentence.hardStart = previous.terminal || sentence.start - previous.end > CLEAR_PAUSE_SECONDS;
+    }
+  }
+
+  return sentences;
+}
+
+const QUALITY_FLOOR_RATIO = 0.3;
+const QUALITY_FLOOR_MINIMUM = 1.2;
 
 export function buildBestMomentClips(params: { transcript: TranscriptCue[]; duration: number }): BestMomentsPlan {
   const { transcript, duration } = params;
@@ -338,7 +438,6 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
     .sort((a, b) => a.start - b.start || a.end - b.end);
   if (cues.length === 0) return empty("This video has no English transcript lines to rank.");
 
-  const targetCount = capacity;
   const tokenFrequency = new Map<string, number>();
   for (const cue of cues) {
     for (const token of new Set(tokenize(cue.text))) tokenFrequency.set(token, (tokenFrequency.get(token) ?? 0) + 1);
@@ -353,144 +452,157 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
     return scoreCue(cue, Math.min(0.9, rarityBoost));
   });
 
-  const candidates = new Map<string, BestCandidate>();
+  // Clips are built around one strong line (the payoff). A clip ends right
+  // after that sentence, and starts at the latest clean sentence boundary that
+  // still gives it 15 seconds. A clip can also open on an earlier hook line.
+  // Nothing is stretched to a shared length, so each clip is as long as its
+  // own moment needs and no longer.
+  const sentences = buildSentences(cues, attention);
+  const buildCandidates = (requireHardStart: boolean, requireHardEnd: boolean): BestCandidate[] => {
+    const result: BestCandidate[] = [];
+    const evaluate = (first: number, peak: number, last: number): BestCandidate | null => {
+      const startSentence = sentences[first];
+      const endSentence = sentences[last];
+      if (requireHardStart && !startSentence.hardStart) return null;
+      if (requireHardEnd && !endSentence.hardEnd) return null;
+      const clipDuration = endSentence.end - startSentence.start;
+      if (clipDuration < MIN_CLIP_SECONDS - 0.001 || clipDuration > BEST_CLIP_MAX_SECONDS + 0.001) return null;
 
-  const addCandidate = (start: number, end: number, aligned: boolean) => {
-    const safeStart = roundMs(clamp(start, 0, duration));
-    const safeEnd = roundMs(clamp(end, 0, duration));
-    const length = safeEnd - safeStart;
-    if (length < MIN_CLIP_SECONDS - 0.001 || length > BEST_CLIP_MAX_SECONDS + 0.001) return;
-    const key = `${safeStart.toFixed(3)}:${safeEnd.toFixed(3)}`;
-    if (candidates.has(key)) return;
-
-    let score = 0;
-    let hookPeak = 0;
-    let firstBonus = 0;
-    let endPeak = 0;
-    let firstInWindow = true;
-    let openingHookIndex = -1;
-    let openingHookScore = 0;
-    const topIndices: number[] = [];
-
-    let firstCueIndex = 0;
-    let high = cues.length;
-    while (firstCueIndex < high) {
-      const mid = Math.floor((firstCueIndex + high) / 2);
-      if (cues[mid].end <= safeStart + 0.02) firstCueIndex = mid + 1;
-      else high = mid;
-    }
-    for (let index = firstCueIndex; index < cues.length; index += 1) {
-      const cue = cues[index];
-      if (cue.start >= safeEnd - 0.02) break;
-      const cueScore = attention[index].score;
-      score += cueScore;
-      if (firstInWindow) {
-        firstInWindow = false;
-        const tags = attention[index].tags;
-        if (tags.includes("hook") || tags.includes("question") || tags.includes("reaction")) firstBonus = 0.45;
+      // The real payoff is the strongest sentence inside the window. Never end
+      // after a finished sentence that is weaker than that payoff, because
+      // that would keep talking after the moment is over.
+      let realPeak = peak;
+      for (let index = first; index <= last; index += 1) {
+        if (sentences[index].peakCue > sentences[realPeak].peakCue) realPeak = index;
       }
-      if (cue.start < safeStart + 4) hookPeak = Math.max(hookPeak, cueScore);
-      if (cue.start < safeStart + 6 && cueScore > openingHookScore) {
-        openingHookScore = cueScore;
-        openingHookIndex = index;
-      }
-      if (cue.end > safeEnd - 4) endPeak = Math.max(endPeak, cueScore);
-      topIndices.push(index);
-      topIndices.sort((a, b) => attention[b].score - attention[a].score);
-      if (topIndices.length > 3) topIndices.pop();
-    }
+      const peakSentence = sentences[realPeak];
+      const peakEnd = peakSentence.end;
+      const needsExtraLines = peakEnd - startSentence.start < MIN_CLIP_SECONDS - 0.001 || !peakSentence.hardEnd;
+      if (last > realPeak && !needsExtraLines) return null;
 
-    const peakIndex = topIndices[0] ?? 0;
-    const reasonIndex = openingHookIndex >= 0 && openingHookScore >= 2.5 ? openingHookIndex : peakIndex;
-    const tags: string[] = [];
-    for (const index of topIndices) {
-      for (const tag of attention[index].tags) {
-        if (!tags.includes(tag)) tags.push(tag);
+      // A sentence counts as filler when it is much weaker than the payoff.
+      // Filler before the payoff costs more than it adds, so the start line is
+      // pulled as close to the payoff as the 15 second minimum allows.
+      const peakValue = peakSentence.peakCue;
+      const weakCutoff = Math.max(0.85, peakValue * 0.5);
+      let content = 0;
+      let weakSeconds = 0;
+      let firstStrongStart: number | null = null;
+      for (let index = first; index <= last; index += 1) {
+        const sentence = sentences[index];
+        content += sentence.total;
+        if (sentence.peakCue < weakCutoff) weakSeconds += sentence.end - sentence.start;
+        else if (firstStrongStart === null) firstStrongStart = sentence.start;
+      }
+      const afterPeak = endSentence.end - peakSentence.end;
+      const leadIn = firstStrongStart === null ? clipDuration : firstStrongStart - startSentence.start;
+      const opensStrong = startSentence.tags.some((tag) => tag === "hook" || tag === "question" || tag === "reaction");
+      let score = content;
+      score -= afterPeak * 0.3;
+      score -= leadIn * 0.2;
+      score -= weakSeconds * 0.4;
+      score -= clipDuration * 0.1;
+      if (opensStrong) score += 0.9;
+      if (startSentence.peakCue >= 2) score += 0.4;
+      if (last === realPeak) score += 1.0;
+      if (endSentence.terminal) score += 0.4;
+
+      const reasonKind: "hook" | "peak" =
+        opensStrong && startSentence.peakCue >= peakValue - 0.75 ? "hook" : "peak";
+      const reasonSentence = reasonKind === "hook" ? startSentence : peakSentence;
+      const cueIndices: number[] = [];
+      for (let cueIndex = startSentence.firstCue; cueIndex <= endSentence.lastCue; cueIndex += 1) {
+        cueIndices.push(cueIndex);
+      }
+      cueIndices.sort((a, b) => attention[b].score - attention[a].score);
+      const tags: string[] = [];
+      for (const cueIndex of cueIndices.slice(0, 3)) {
+        for (const tag of attention[cueIndex].tags) {
+          if (!tags.includes(tag)) tags.push(tag);
+        }
+      }
+      return {
+        start: roundMs(clamp(startSentence.start, 0, duration)),
+        end: roundMs(clamp(endSentence.end, 0, duration)),
+        score,
+        reasonCueIndex: reasonSentence.peakCueIndex,
+        reasonKind,
+        tags,
+      };
+    };
+
+    for (let peak = 0; peak < sentences.length; peak += 1) {
+      if (sentences[peak].peakCue < 0.6) continue;
+      // Latest clean sentence start that still gives the clip 15 seconds.
+      let first = peak;
+      while (
+        first > 0 &&
+        (sentences[peak].end - sentences[first].start < MIN_CLIP_SECONDS - 0.001 || !sentences[first].hardStart)
+      ) {
+        first -= 1;
+      }
+      let last = peak;
+      // Do not end in the middle of a sentence that a forced break split.
+      while (!sentences[last].hardEnd && last + 1 < sentences.length) last += 1;
+      // Only a payoff near the start of the video needs lines after it to reach 15 s.
+      while (
+        sentences[last].end - sentences[first].start < MIN_CLIP_SECONDS - 0.001 &&
+        last + 1 < sentences.length &&
+        sentences[last + 1].end - sentences[first].start <= BEST_CLIP_MAX_SECONDS + 0.001
+      ) {
+        last += 1;
+      }
+      while (
+        !sentences[last].hardEnd &&
+        last + 1 < sentences.length &&
+        sentences[last + 1].end - sentences[first].start <= BEST_CLIP_MAX_SECONDS + 0.001
+      ) {
+        last += 1;
+      }
+      if (!sentences[last].hardEnd) continue;
+
+      const base = evaluate(first, peak, last);
+      if (base) result.push(base);
+
+      // Try up to two earlier strong lines as the opening hook of the same clip.
+      let hooksFound = 0;
+      for (let hook = first - 1; hook >= 0 && hooksFound < 2; hook -= 1) {
+        const sentence = sentences[hook];
+        if (!sentence.hardStart) continue;
+        const isHook =
+          sentence.tags.some((tag) => tag === "hook" || tag === "question" || tag === "reaction") ||
+          sentence.peakCue >= 2;
+        if (!isHook) continue;
+        if (sentences[last].end - sentence.start > BEST_CLIP_MAX_SECONDS) break;
+        if (sentences[last].end - sentence.start < MIN_CLIP_SECONDS - 0.001) continue;
+        hooksFound += 1;
+        const candidate = evaluate(hook, peak, last);
+        if (candidate) result.push(candidate);
       }
     }
-    const total = score + hookPeak * 0.3 + firstBonus + endPeak * 0.12;
-    candidates.set(key, {
-      start: safeStart,
-      end: safeEnd,
-      score: total,
-      reasonIndex,
-      reasonKind: reasonIndex === openingHookIndex ? "hook" : "peak",
-      tags,
-      aligned,
-    });
+    return result;
   };
 
-  // Windows start a little before a strong line and end on a caption boundary.
-  const baseLength = clamp(duration / targetCount, MIN_CLIP_SECONDS, 30);
-  const lengths = uniqueNumbers([
-    Math.max(MIN_CLIP_SECONDS, baseLength - 2),
-    baseLength,
-    Math.min(BEST_CLIP_MAX_SECONDS - 0.5, baseLength + 2),
-    // On a 7:30–10:30 video, short cue-aligned windows help fit 30 clips.
-    ...(baseLength < 21 ? [MIN_CLIP_SECONDS] : []),
-  ]);
-  const preRolls = [1.2, 3, 5];
-
-  for (let anchor = 0; anchor < cues.length; anchor += 1) {
-    for (const preRoll of preRolls) {
-      let startIndex = anchor;
-      while (startIndex > 0 && cues[anchor].start - cues[startIndex - 1].start <= preRoll) startIndex -= 1;
-      // Do not start on a lowercase line that continues the previous caption.
-      // Reach back for the start of the sentence, up to 8 seconds before the hook.
-      while (
-        startIndex > 0 &&
-        /^[\p{Ll}]/u.test(cues[startIndex].text.trim()) &&
-        cues[anchor].start - cues[startIndex - 1].start <= 8
-      ) {
-        startIndex -= 1;
-      }
-      for (const length of lengths) {
-        let endIndex = anchor;
-        const start = startIndex === 0 ? 0 : cues[startIndex].start;
-        while (endIndex + 1 < cues.length && cues[endIndex + 1].end - start <= length + 0.75) endIndex += 1;
-        let end = Math.min(duration, cues[endIndex].end);
-
-        // Stretch to the 15 second minimum on a caption boundary when needed.
-        while (end - start < MIN_CLIP_SECONDS - 0.001 && endIndex + 1 < cues.length) {
-          endIndex += 1;
-          end = Math.min(duration, cues[endIndex].end);
-        }
-        let stableStartIndex = startIndex;
-        let stableStart = start;
-        while (end - stableStart < MIN_CLIP_SECONDS - 0.001 && stableStartIndex > 0) {
-          stableStartIndex -= 1;
-          stableStart = stableStartIndex === 0 ? 0 : cues[stableStartIndex].start;
-        }
-
-        // Avoid ending on a short trailing fragment or a comma. Pull the end
-        // back to the last complete sentence when that costs at most 5 s.
-        let cleanEndIndex = endIndex;
-        let cleanEnd = end;
-        while (cleanEndIndex > anchor && cleanEnd - cues[cleanEndIndex - 1].end <= 5) {
-          const last = cues[cleanEndIndex];
-          const previous = cues[cleanEndIndex - 1];
-          const trailingFragment = tokenize(last.text).length <= 3 && !isTerminalCue(previous.text);
-          if (isTerminalCue(last.text) && !trailingFragment) break;
-          const candidateEnd = Math.min(duration, previous.end);
-          if (candidateEnd - stableStart < MIN_CLIP_SECONDS - 0.001) break;
-          cleanEndIndex -= 1;
-          cleanEnd = candidateEnd;
-        }
-        addCandidate(stableStart, cleanEnd, true);
-      }
-    }
+  // Prefer starts and ends at real sentence stops and clear pauses. Fall back
+  // to every sentence boundary only when captions have no punctuation at all.
+  let candidates = buildCandidates(true, true);
+  if (candidates.length === 0) candidates = buildCandidates(true, false);
+  if (candidates.length === 0) candidates = buildCandidates(false, false);
+  if (candidates.length === 0) {
+    return empty("Could not find clear sentences long enough for a 15–35 second clip.");
   }
 
-  // Plain 15 second blocks guarantee that 30 clips still exist on videos near
-  // the 7:30 minimum, where longer windows would not fit side by side.
-  for (let start = 0; start + MIN_CLIP_SECONDS <= duration + 0.001; start += MIN_CLIP_SECONDS) {
-    addCandidate(start, Math.min(duration, start + MIN_CLIP_SECONDS), false);
-  }
+  // Drop weak windows so the finder returns fewer clips instead of filler.
+  const bestScore = candidates.reduce((best, candidate) => Math.max(best, candidate.score), 0);
+  const floor = Math.max(QUALITY_FLOOR_MINIMUM, bestScore * QUALITY_FLOOR_RATIO);
+  const pool = candidates.filter((candidate) => candidate.score >= floor);
 
-  // Weighted interval scheduling with an exact clip count: pick the set of
-  // non-overlapping windows with the highest total attention score.
-  const selectCandidates = (pool: BestCandidate[]): BestCandidate[] | null => {
-    const sorted = pool.slice().sort((a, b) => a.end - b.end || a.start - b.start);
+  // Weighted interval scheduling with an upper clip limit: pick the set of
+  // non-overlapping clips with the highest total score. There is no fixed
+  // count, so weak moments are left out.
+  const maxPick = Math.min(capacity, MAX_BEST_MOMENTS);
+  const selectCandidates = (input: BestCandidate[]): BestCandidate[] => {
+    const sorted = input.slice().sort((a, b) => a.end - b.end || a.start - b.start);
     const ends = sorted.map((candidate) => candidate.end);
     const compatibleCount = (start: number): number => {
       let low = 0;
@@ -504,57 +616,47 @@ export function buildBestMomentClips(params: { transcript: TranscriptCue[]; dura
     };
 
     const count = sorted.length;
-    const negative = -1e100;
-    const dp: Float64Array[] = Array.from({ length: targetCount + 1 }, () => new Float64Array(count + 1).fill(negative));
-    const take: Uint8Array[] = Array.from({ length: targetCount + 1 }, () => new Uint8Array(count + 1));
-    dp[0].fill(0);
+    const limit = Math.min(maxPick, count);
+    const dp: Float64Array[] = Array.from({ length: limit + 1 }, () => new Float64Array(count + 1));
+    const take: Uint8Array[] = Array.from({ length: limit + 1 }, () => new Uint8Array(count + 1));
     const previousCompatible = sorted.map((candidate) => compatibleCount(candidate.start));
 
-    for (let index = 1; index <= count; index += 1) {
-      for (let selected = 1; selected <= Math.min(targetCount, index); selected += 1) {
+    for (let selected = 1; selected <= limit; selected += 1) {
+      for (let index = 1; index <= count; index += 1) {
         let best = dp[selected][index - 1];
-        let use = 0;
-        const before = dp[selected - 1][previousCompatible[index - 1]];
-        if (before > negative / 2) {
-          const value = before + sorted[index - 1].score;
-          if (value > best + 1e-9) {
-            best = value;
-            use = 1;
-          }
+        const value = dp[selected - 1][previousCompatible[index - 1]] + sorted[index - 1].score;
+        if (value > best + 1e-9) {
+          best = value;
+          take[selected][index] = 1;
         }
         dp[selected][index] = best;
-        take[selected][index] = use;
       }
     }
-    if (dp[targetCount][count] <= negative / 2) return null;
 
     const picked: BestCandidate[] = [];
+    let selected = limit;
     let cursor = count;
-    let remaining = targetCount;
-    while (remaining > 0 && cursor > 0) {
-      if (take[remaining][cursor]) {
+    while (selected > 0 && cursor > 0) {
+      if (take[selected][cursor]) {
         picked.push(sorted[cursor - 1]);
         cursor = previousCompatible[cursor - 1];
-        remaining -= 1;
+        selected -= 1;
       } else {
         cursor -= 1;
       }
     }
-    return remaining === 0 && picked.length === targetCount ? picked : null;
+    return picked;
   };
 
-  // Use only windows that start and end on caption boundaries when 30 of them
-  // fit. The fixed 15 second blocks are a last resort for videos near 7:30.
-  const allCandidates = Array.from(candidates.values());
-  const chosen = selectCandidates(allCandidates.filter((candidate) => candidate.aligned)) ?? selectCandidates(allCandidates);
-  if (!chosen) {
-    return empty("Could not fit enough separate 15–35 second clips into this video.");
+  const chosen = selectCandidates(pool);
+  if (chosen.length === 0) {
+    return empty("Could not find clear sentences long enough for a 15–35 second clip.");
   }
 
   chosen.sort((a, b) => b.score - a.score || a.start - b.start);
   const clips: Clip[] = chosen.map((candidate, rank) => {
     const { captions, script } = captionsForWindow(cues, candidate.start, candidate.end);
-    const peak = cues[candidate.reasonIndex];
+    const peak = cues[candidate.reasonCueIndex];
     const detail = candidate.tags.length > 0 ? ` · ${candidate.tags.slice(0, 3).join(", ")}` : "";
     return {
       id: makeId("clip"),

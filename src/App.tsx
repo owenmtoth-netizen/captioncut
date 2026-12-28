@@ -264,13 +264,9 @@ export default function App() {
 
     setClips(plan.clips);
     setSelectedClipId(plan.clips[0].id);
-    const shortfall =
-      plan.clips.length < plan.requestedCount
-        ? ` This video can fit ${plan.capacity} clips of 15 seconds or more. For ${plan.requestedCount} best moments, use a video of at least 7:30.`
-        : "";
     setFocusFeedback({
       kind: "success",
-      text: `Picked the best ${plan.clips.length} moments, ranked strongest first. Each clip is ${formatSeconds(plan.minLength)}–${formatSeconds(plan.maxLength)} long, so every clip stays under 35 seconds, with captions from the transcript. Ranking uses transcript cues such as hooks, questions, reactions, strong words and fast speech. It does not listen to audio or use AI.${shortfall}`,
+      text: `Picked the best ${plan.clips.length} moments, ranked strongest first. Each clip starts and ends on a full sentence and is ${formatSeconds(plan.minLength)}–${formatSeconds(plan.maxLength)} long, so every clip keeps its own length and stays under 35 seconds, with captions from the transcript. Ranking uses transcript cues such as hooks, questions, reactions, strong words and fast speech. It does not listen to audio or use AI.`,
     });
   }
 
