@@ -31,6 +31,11 @@ jobs:
         run: npm ci
 
       - name: Build the static site
+        env:
+          # GitHub Pages serves only static files. Point YouTube links at the
+          # CaptionCut YouTube API server (Render). Uploads and rendering run
+          # fully in the browser and need no server.
+          VITE_YOUTUBE_API_BASE: https://captioncut.onrender.com
         run: npm run build
 
       - name: Configure GitHub Pages

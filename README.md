@@ -141,6 +141,12 @@ npm run preview    # serves dist/ at http://localhost:4173 (proxies /api to 8787
 
 There are two free choices: deploy the app and the YouTube server together as one Render service (YouTube links use your server first), or deploy only the static `dist/` folder (YouTube links use free public relays).
 
+### Live copies today (free, no paid plan)
+
+- **GitHub Pages (static app, always free):** <https://owenmtoth-netizen.github.io/captioncut/>. The whole app, the 32 MB video engine and the fonts are served by GitHub Pages, and clips render on the visitor's device. **Uploads, captions, style and MP4 rendering work here with no server quota.** The Pages build sets `VITE_YOUTUBE_API_BASE=https://captioncut.onrender.com`, so YouTube links on the Pages site ask the Render API first. While Render is suspended they fall back to the free Piped relays, which YouTube mostly blocks (tested 29 Dec 2026: the relay error appears in about 9 s).
+- **Render (YouTube API server):** <https://captioncut.onrender.com> was **suspended on 29 Dec 2026 for “Monthly Quota Exceeded”** on the free plan. Render's API replies `cannot deploy suspended service`, and its resume call is refused for this type of suspension, so no deploy can go live until the monthly free quota resets (usually the 1st of the month) or the workspace changes plan. Static files no longer come from Render once visitors use the Pages URL, which cuts Render's bandwidth use to YouTube API calls only.
+- **Local server (free, full YouTube support):** `npm start` on your own computer. Home network addresses are often less blocked by YouTube than cloud hosts.
+
 ### Option A — Render Web Service (app + YouTube server)
 
 A `Dockerfile` is included. It installs Node 22, ffmpeg and the self-contained `yt-dlp_linux` binary (no Python needed), builds the app, and runs `server/index.mjs`.
@@ -184,7 +190,7 @@ A `netlify.toml` is included if you connect a Git repository instead: build comm
 
 Vite uses `base: "./"`, and the app resolves its fonts and engine files relative to the page, so the build also works from a sub-folder such as a GitHub Pages project site. `public/.nojekyll` is included so Pages serves every file.
 
-> I did not deploy to a live host or test GitHub Pages/Cloudflare from this environment. The build and preview output were tested locally; the steps above are the standard free deployment settings for this Vite build. Static hosts (Options B–D) have no `/api`, so YouTube links there use the free Piped relays only.
+> GitHub Pages is live at <https://owenmtoth-netizen.github.io/captioncut/> (deployed by workflow run #25 on 29 Dec 2026 from commit `bf04d79`; Pages had to be enabled first with `POST /repos/.../pages {build_type: "workflow"}`, because the earlier runs failed at “Configure GitHub Pages” with no Pages site). Static hosts (Options B–D) have no `/api` of their own, so YouTube links there use the server named in `VITE_YOUTUBE_API_BASE` (the Pages workflow sets it to the Render API) or the free Piped relays.
 
 ---
 
