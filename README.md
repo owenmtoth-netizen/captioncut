@@ -144,7 +144,8 @@ There are two free choices: deploy the app and the YouTube server together as on
 ### Live copies today (free, no paid plan)
 
 - **GitHub Pages (static app, always free):** <https://owenmtoth-netizen.github.io/captioncut/>. The whole app, the 32 MB video engine and the fonts are served by GitHub Pages, and clips render on the visitor's device. **Uploads, captions, style and MP4 rendering work here with no server quota.** The Pages build sets `VITE_YOUTUBE_API_BASE` from the repository variable `YOUTUBE_API_BASE` (fallback while it is empty: `https://captioncut.onrender.com`), so YouTube links on the Pages site ask that API server first. While the API server is down they fall back to the free Piped relays, which YouTube mostly blocks (tested 29 Dec 2026: the relay error appears in about 9 s).
-- **Hugging Face Space (free YouTube API server, setup ready, not created yet):** `python3 scripts/deploy-huggingface.py` creates a public free `cpu-basic` Docker Space named `<your-hf-user>/captioncut`, uploads the server files, copies `YT_COOKIES` to the Space secrets, waits for the build and prints the URL. It needs `HF_TOKEN`: a free Hugging Face account and a token with the **Write** role. The script was syntax-checked, but no Space was created yet because there is no `HF_TOKEN` in this workspace on 29 Dec 2026. After it prints the URL, set the GitHub repository variable `YOUTUBE_API_BASE` to that URL and re-run the Pages workflow.
+- **Hugging Face Space (not usable for free):** tried on 29 Dec 2026 with a real token (`17yehwoa22`): `POST /api/repos/create` answered `402 Payment Required`: “Static Spaces are free for everyone, but hosting Gradio and Docker Spaces on free cpu-basic requires a PRO subscription.” No Space was created, and no paid plan was bought. `scripts/deploy-huggingface.py` stays in the repo but needs a PRO account.
+- **Back4App Containers (free Docker host, no credit card, setup next):** the $0 plan gives 0.25 CPU, 256 MB RAM and 100 GB transfer per container, Dockerfile deploy from a GitHub repo, and a URL like `https://<app>-<user>.b4a.run` (checked on <https://www.back4app.com/pricing/container-as-a-service> and <https://www.back4app.com/signup> on 29 Dec 2026). The account-free CLI route (`npx @back4app/cli deploy --temporary`) refused from this machine: “Temporary accounts are not available.” So the app must be created from the Back4App dashboard with a free account (sign up with GitHub, no card) and the repo connected through the Back4App Containers GitHub App. After that, `node scripts/point-pages-at-api.mjs https://<app>-<user>.b4a.run` checks `/api/health`, sets the repository variable `YOUTUBE_API_BASE`, re-runs the Pages workflow and checks the live site uses the new URL.
 - **Render (YouTube API server):** <https://captioncut.onrender.com> was **suspended on 29 Dec 2026 for “Monthly Quota Exceeded”** on the free plan. Render's API replies `cannot deploy suspended service`, and its resume call is refused for this type of suspension, so no deploy can go live until the monthly free quota resets (usually the 1st of the month) or the workspace changes plan. Static files no longer come from Render once visitors use the Pages URL, which cuts Render's bandwidth use to YouTube API calls only.
 - **Local server (free, full YouTube support):** `npm start` on your own computer. Home network addresses are often less blocked by YouTube than cloud hosts.
 
@@ -182,16 +183,20 @@ A `netlify.toml` is included if you connect a Git repository instead: build comm
    - Node version: 20.19 or newer (for example `22`)
 4. Save and deploy. Cloudflare serves `.wasm` with the correct type automatically.
 
-### Option E — Hugging Face Space (free YouTube server only)
+### Option E — Back4App Containers (free Docker host, no credit card)
 
-Hugging Face Spaces has a free `cpu-basic` Docker tier with no credit card: 2 vCPU, 16 GB RAM and 50 GB temporary disk. A public Space sleeps after 48 hours without visits; the next visit wakes it in about a minute.
+Free plan: $0 per container per month, 0.25 CPU, 256 MB RAM, 100 GB transfer, USA region, Dockerfile deploy from GitHub. The app URL is `https://<app>-<user>.b4a.run`.
 
-1. Make a free account at <https://huggingface.co/join>.
-2. Make a token at <https://huggingface.co/settings/tokens> with the **Write** role (or a fine-grained token that can write your repos). Save it as the project secret `HF_TOKEN`.
-3. Run `HF_TOKEN=... python3 scripts/deploy-huggingface.py` (it reads `YT_COOKIES` from the environment and sets it as a Space secret).
-4. The script prints the Space URL (`https://<user>-captioncut.hf.space`). Set the GitHub repository variable `YOUTUBE_API_BASE` to that URL, then run the **Deploy to GitHub Pages** workflow again. The Pages site then sends YouTube links to the Space.
+1. Make a free account at <https://www.back4app.com/signup> (GitHub or email; the page says “No credit card required”).
+2. Open **Containers → Create a new app**, connect GitHub with the **Back4App Containers** GitHub App and select `owenmtoth-netizen/captioncut`.
+3. Name it `captioncut`, branch `main`, root `/` (the `Dockerfile` is at the repo root), and add environment variable `YT_COOKIES` (cookie text, same value as on Render) if YouTube asks for a sign-in check. Create the app and wait for the build.
+4. Copy the app URL from the dashboard (Actions → URL) and run `node scripts/point-pages-at-api.mjs <app-url>`. It sets `YOUTUBE_API_BASE` on GitHub, re-runs the Pages workflow and checks the live site.
 
-The Space card lives at `deploy/huggingface/README.md`; the Space serves the same `server/index.mjs` as Render (`app_port: 10000`, `CORS_ORIGIN=*`).
+The free container has only 256 MB RAM. yt-dlp and the ffmpeg stream-copy merge should fit; if a 1080p fetch runs out of memory, set `YT_MAX_HEIGHT=720` in the app environment variables.
+
+### Option F — Hugging Face Space (needs paid PRO for Docker Spaces)
+
+Hugging Face answered `402 Payment Required` on 29 Dec 2026: “Static Spaces are free for everyone, but hosting Gradio and Docker Spaces on free cpu-basic requires a PRO subscription.” `scripts/deploy-huggingface.py` and `deploy/huggingface/README.md` remain for PRO accounts.
 
 ### Option D — GitHub Pages
 
