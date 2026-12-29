@@ -951,6 +951,8 @@ async function handleHealth(_req, res) {
     ffmpeg: ffmpegAvailable,
     maxHeight: MAX_HEIGHT,
     maxVideoMB: Math.round(MAX_VIDEO_BYTES / 1024 / 1024),
+    // Presence only: tells you whether YT_COOKIES / YT_COOKIES_FILE reached the container.
+    cookies: Boolean((process.env.YT_COOKIES && process.env.YT_COOKIES.trim()) || process.env.YT_COOKIES_FILE),
   });
 }
 
