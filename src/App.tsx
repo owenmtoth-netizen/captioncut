@@ -51,7 +51,7 @@ export default function App() {
   const [focusQuestion, setFocusQuestion] = useState("");
   const [focusFeedback, setFocusFeedback] = useState<FocusFeedback | null>(null);
   const [style, setStyle] = useState<CaptionStyle>(DEFAULT_CAPTION_STYLE);
-  const [aspectMode, setAspectMode] = useState<AspectMode>("vertical");
+  const [aspectMode, setAspectMode] = useState<AspectMode>("vertical-fill");
   const [results, setResults] = useState<Record<string, ClipResult>>({});
   const [rendering, setRendering] = useState<RenderingState | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -70,7 +70,7 @@ export default function App() {
     [clips, selectedClipId],
   );
   const outputSpec = useMemo<OutputSpec>(
-    () => (video ? getOutputSpec(video, aspectMode) : { aspect: "vertical", width: 1080, height: 1920, description: "" }),
+    () => (video ? getOutputSpec(video, aspectMode) : { aspect: "vertical-fill", width: 1080, height: 1920, description: "" }),
     [video, aspectMode],
   );
   const selectedClipIndex = selectedClip ? Math.max(0, clips.findIndex((clip) => clip.id === selectedClip.id)) : 0;
@@ -135,7 +135,7 @@ export default function App() {
     setFocusFeedback(null);
     setClips(initialClips);
     setSelectedClipId(initialClips[0]?.id ?? "");
-    setAspectMode("vertical");
+    setAspectMode("vertical-fill");
     setRenderError(null);
     setDirtyNotice(false);
     setStep(2);
@@ -513,7 +513,12 @@ export default function App() {
           sizeBytes: rendered.blob.size,
           fontName: clipFont.name,
           captionCount,
-          aspectLabel: aspectMode === "vertical" ? "Vertical 9:16" : "Original ratio",
+          aspectLabel:
+            aspectMode === "original"
+              ? "Original ratio"
+              : aspectMode === "vertical-fill"
+                ? "Vertical 9:16 · full frame"
+                : "Vertical 9:16 · center crop",
         };
         commitResults({ ...resultsRef.current, [clip.id]: result });
         setRendering((previous) =>

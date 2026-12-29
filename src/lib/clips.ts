@@ -123,12 +123,15 @@ export function createExtraClip(clips: Clip[], videoDuration: number): Clip | nu
 
 /** Compute the output frame size for a mode. Both dimensions are always even. */
 export function getOutputSpec(meta: Pick<VideoMeta, "width" | "height">, aspect: AspectMode): OutputSpec {
-  if (aspect === "vertical") {
+  if (aspect === "vertical" || aspect === "vertical-fill") {
     return {
       aspect,
       width: 1080,
       height: 1920,
-      description: "Vertical 9:16 · 1080×1920 · center crop",
+      description:
+        aspect === "vertical-fill"
+          ? "Vertical 9:16 · 1080×1920 · full frame with blurred fill"
+          : "Vertical 9:16 · 1080×1920 · center crop",
     };
   }
   const sourceW = Math.max(2, meta.width);

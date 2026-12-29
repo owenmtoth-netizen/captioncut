@@ -63,7 +63,8 @@ export type CaptionStyle = {
   highlightColor: string;
 };
 
-export type AspectMode = "vertical" | "original";
+/** "vertical-fill" = full frame over a blurred copy. "vertical" = center crop. */
+export type AspectMode = "vertical" | "vertical-fill" | "original";
 
 export type SplitMode = "length" | "count";
 

@@ -78,6 +78,35 @@ export function buildPrepFilter(meta: Pick<VideoMeta, "width" | "height">, outpu
 }
 
 /**
+ * Build the base video chain for the chosen shape and end on [outLabel].
+ * "vertical-fill" keeps the whole sharp frame centred over a blurred fill
+ * copy of the same frame, so landscape sources keep their full width in a
+ * 9:16 video instead of being upscaled from a narrow center crop.
+ */
+export function buildBaseGraph(
+  meta: Pick<VideoMeta, "width" | "height">,
+  output: OutputSpec,
+  inputLabel = "[0:v]",
+  outLabel = "v0",
+): string {
+  if (output.aspect === "vertical-fill") {
+    const W = output.width;
+    const H = output.height;
+    // Blur a small copy, then scale it up: fast and smooth in the browser engine.
+    const bw = Math.max(2, Math.round(W / 4 / 2) * 2);
+    const bh = Math.max(2, Math.round(H / 4 / 2) * 2);
+    const cover = `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${W}:${H}`;
+    const bg = `${cover},scale=${bw}:${bh}:flags=bilinear,boxblur=8:2,scale=${W}:${H}:flags=bicubic,format=yuv420p,fps=30,setsar=1`;
+    const fg = `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,format=yuv420p,fps=30,setsar=1`;
+    return (
+      `${inputLabel}split=2[bgsrc][fgsrc];[bgsrc]${bg}[bg];[fgsrc]${fg}[fg];` +
+      `[bg][fg]overlay=x=(W-w)/2:y=(H-h)/2:shortest=1,format=yuv420p[${outLabel}]`
+    );
+  }
+  return `${inputLabel}${buildPrepFilter(meta, output)}[${outLabel}]`;
+}
+
+/**
  * Turn captions and style into an ffmpeg filter graph plus text files.
  * In the default word-by-word mode each page shows up to 3 words, and the
  * word being spoken is drawn on top in the highlight colour. The classic mode
@@ -253,9 +282,9 @@ export async function buildRenderPlan(input: {
 
   let graph: string;
   if (steps.length === 0) {
-    graph = `[0:v]${buildPrepFilter(meta, output)}[vout]`;
+    graph = buildBaseGraph(meta, output, "[0:v]", "vout");
   } else {
-    graph = `[0:v]${buildPrepFilter(meta, output)}[v0];${steps.join(";")};[${label}]null[vout]`;
+    graph = `${buildBaseGraph(meta, output, "[0:v]", "v0")};${steps.join(";")};[${label}]null[vout]`;
   }
   // Level the sound to the loudness the main short-video apps use, so clips
   // are not quiet next to other posts.

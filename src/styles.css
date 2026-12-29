@@ -1032,6 +1032,17 @@ input[type="range"]:disabled {
   background: #000;
 }
 
+.preview-video-blur {
+  object-fit: cover;
+  filter: blur(22px);
+  transform: scale(1.12);
+}
+
+.preview-video-fill {
+  object-fit: contain;
+  background: transparent;
+}
+
 .preview-shade {
   position: absolute;
   inset: 0;

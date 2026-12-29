@@ -27,6 +27,7 @@ function hexToRgba(hex: string, alpha: number): string {
 
 export function Preview({ video, clip, style, font, output, onClipFromTime }: PreviewProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const backdropRef = useRef<HTMLVideoElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   const [localTime, setLocalTime] = useState(0);
@@ -35,6 +36,8 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
 
   const duration = Math.max(0.01, clip.end - clip.start);
   const anchorPercent = style.position === "bottom" ? 72 : style.position === "middle" ? 50 : 20;
+  // Full frame over a blurred copy, the same look the rendered MP4 uses.
+  const isFill = output.aspect === "vertical-fill";
 
   // Jump back to the start of the selected clip whenever the clip changes.
   useEffect(() => {
@@ -46,6 +49,7 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
     const seekToStart = () => {
       try {
         element.currentTime = clip.start;
+        if (backdropRef.current) backdropRef.current.currentTime = clip.start;
       } catch {
         // The metadata may not be ready yet; loadedmetadata will call again.
       }
@@ -78,9 +82,18 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
       if (!element) return;
       if (element.currentTime >= clip.end - 0.02) {
         element.pause();
+        backdropRef.current?.pause();
         setPlaying(false);
         setLocalTime(duration);
         return;
+      }
+      const backdrop = backdropRef.current;
+      if (backdrop && Math.abs(backdrop.currentTime - element.currentTime) > 0.08) {
+        try {
+          backdrop.currentTime = element.currentTime;
+        } catch {
+          // The backdrop catches up on the next frame.
+        }
       }
       setLocalTime(Math.min(duration, Math.max(0, element.currentTime - clip.start)));
       raf = requestAnimationFrame(tick);
@@ -95,11 +108,17 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
     setPlayError(null);
     if (!element.paused) {
       element.pause();
+      backdropRef.current?.pause();
       return;
     }
     if (element.currentTime < clip.start - 0.01 || element.currentTime >= clip.end - 0.06) {
       element.currentTime = clip.start;
       setLocalTime(0);
+    }
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.currentTime = element.currentTime;
+      backdrop.play().catch(() => undefined);
     }
     element.play().catch(() => {
       setPlaying(false);
@@ -111,9 +130,13 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
     const element = videoRef.current;
     setPlayError(null);
     element?.pause();
+    backdropRef.current?.pause();
     setPlaying(false);
     const next = Math.min(duration, Math.max(0, value));
-    if (element) element.currentTime = clip.start + next;
+    if (element) {
+      element.currentTime = clip.start + next;
+      if (backdropRef.current) backdropRef.current.currentTime = clip.start + next;
+    }
     setLocalTime(next);
   };
 
@@ -143,17 +166,35 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
   return (
     <div className="preview">
       <div className="preview-frame" ref={frameRef} style={frameStyle} data-testid="preview-frame">
+        {isFill && (
+          <video
+            ref={backdropRef}
+            className="preview-video preview-video-blur"
+            src={video.url}
+            muted
+            playsInline
+            preload="auto"
+            tabIndex={-1}
+            aria-hidden="true"
+          />
+        )}
         <video
           ref={videoRef}
-          className="preview-video"
+          className={`preview-video${isFill ? " preview-video-fill" : ""}`}
           src={video.url}
           playsInline
           preload="auto"
           onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
+          onPause={() => {
+            setPlaying(false);
+            backdropRef.current?.pause();
+          }}
           onLoadedMetadata={() => {
             const element = videoRef.current;
-            if (element) element.currentTime = clip.start;
+            if (element) {
+              element.currentTime = clip.start;
+              if (backdropRef.current) backdropRef.current.currentTime = clip.start;
+            }
           }}
         />
         <div className="preview-shade" aria-hidden="true" />
@@ -212,7 +253,7 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
               })}
         </div>
         <span className="preview-badge" aria-hidden="true">
-          {output.aspect === "vertical" ? "9:16 preview" : "Original ratio preview"}
+          {output.aspect === "original" ? "Original ratio preview" : isFill ? "9:16 fill preview" : "9:16 preview"}
         </span>
       </div>
 

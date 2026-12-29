@@ -89,6 +89,7 @@ export function ExportStep({
   const [zipError, setZipError] = useState<string | null>(null);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const isRendering = rendering !== null;
+  const fillSpec = getOutputSpec(video, "vertical-fill");
   const verticalSpec = getOutputSpec(video, "vertical");
   const originalSpec = getOutputSpec(video, "original");
   const renderedCount = clips.filter((clip) => results[clip.id]).length;
@@ -223,6 +224,29 @@ export function ExportStep({
           <div className="shape-grid">
             <button
               type="button"
+              className={`shape-option${aspectMode === "vertical-fill" ? " is-active" : ""}`}
+              aria-pressed={aspectMode === "vertical-fill"}
+              onClick={() => onAspectChange("vertical-fill")}
+              data-testid="aspect-vertical-fill"
+            >
+              <span className="shape-icon shape-icon-vertical" aria-hidden="true" />
+              <span className="shape-copy">
+                <strong>
+                  Vertical 9:16 full frame <em>Recommended</em>
+                </strong>
+                <span>
+                  {fillSpec.width}×{fillSpec.height} · full sharp width, blurred fill top and bottom · sharpest for
+                  landscape videos, best for TikTok, Reels and Shorts
+                </span>
+              </span>
+              {aspectMode === "vertical-fill" && (
+                <span className="shape-check" aria-hidden="true">
+                  <Icon name="check" size={15} />
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               className={`shape-option${aspectMode === "vertical" ? " is-active" : ""}`}
               aria-pressed={aspectMode === "vertical"}
               onClick={() => onAspectChange("vertical")}
@@ -230,11 +254,10 @@ export function ExportStep({
             >
               <span className="shape-icon shape-icon-vertical" aria-hidden="true" />
               <span className="shape-copy">
-                <strong>
-                  Vertical 9:16 <em>Recommended</em>
-                </strong>
+                <strong>Vertical 9:16 center crop</strong>
                 <span>
-                  {verticalSpec.width}×{verticalSpec.height} · smart center crop · best for TikTok, Reels and Shorts
+                  {verticalSpec.width}×{verticalSpec.height} · zooms in on the middle of the picture · best when the
+                  subject is centered
                 </span>
               </span>
               {aspectMode === "vertical" && (
