@@ -259,17 +259,77 @@ function normalizeCookieText(raw) {
   return text ? `${text}\n` : "";
 }
 
+// Back4App limits one environment variable to 1000 characters, so a full
+// cookies.txt (about 3600 characters) does not fit in YT_COOKIES there.
+// Two ways to give the server the same text:
+//   - YT_COOKIES_URL: an https address that returns the cookie file text (for
+//     example the Raw link of a secret GitHub gist). It is fetched when
+//     needed and kept in the cache folder for the next tries.
+//   - YT_COOKIES, then YT_COOKIES_2 ... YT_COOKIES_9, joined in order with no
+//     separator. Each part stays under the limit.
+const COOKIES_URL_CACHE_PATH = path.join(CACHE_DIR, "cookies.url.txt");
+const COOKIES_URL_CACHE_MS = 10 * 60 * 1000;
+let cookiesUrlMemo = null;
+
+function readChunkedCookieEnv() {
+  const names = ["YT_COOKIES", "YT_COOKIES_2", "YT_COOKIES_3", "YT_COOKIES_4", "YT_COOKIES_5", "YT_COOKIES_6", "YT_COOKIES_7", "YT_COOKIES_8", "YT_COOKIES_9"];
+  return names.map((name) => process.env[name] || "").join("");
+}
+
+async function fetchCookiesFromUrl(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch {
+    throw new ApiError(500, "BAD_COOKIES_URL", "YT_COOKIES_URL is not a valid web address.");
+  }
+  if (url.protocol !== "https:") {
+    throw new ApiError(500, "BAD_COOKIES_URL", "YT_COOKIES_URL must start with https://.");
+  }
+  if (cookiesUrlMemo && cookiesUrlMemo.url === url.href && Date.now() - cookiesUrlMemo.at < COOKIES_URL_CACHE_MS) {
+    return cookiesUrlMemo.text;
+  }
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(20_000),
+      headers: { "user-agent": UA, accept: "text/plain, */*" },
+      redirect: "follow",
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!/Netscape HTTP Cookie File|#HttpOnly_|\t/.test(text)) throw new Error("the answer has no cookie text");
+    cookiesUrlMemo = { url: url.href, text, at: Date.now() };
+    await mkdir(CACHE_DIR, { recursive: true });
+    await writeFile(COOKIES_URL_CACHE_PATH, text, { mode: 0o600 }).catch(() => undefined);
+    return text;
+  } catch (error) {
+    const cached = await readFile(COOKIES_URL_CACHE_PATH, "utf8").catch(() => null);
+    if (cached && cached.trim()) {
+      cookiesUrlMemo = { url: url.href, text: cached, at: Date.now() };
+      return cached;
+    }
+    throw new ApiError(
+      502,
+      "COOKIES_URL_FAILED",
+      `The YouTube server could not read the cookies from YT_COOKIES_URL (${error && error.message ? error.message : error}).`,
+    );
+  }
+}
+
 async function getCookiesArgs() {
   const file = process.env.YT_COOKIES_FILE;
   if (file) return existsSync(file) ? ["--cookies", file] : [];
-  const raw = process.env.YT_COOKIES;
+  let raw = readChunkedCookieEnv();
+  if (!raw.trim() && process.env.YT_COOKIES_URL && process.env.YT_COOKIES_URL.trim()) {
+    raw = await fetchCookiesFromUrl(process.env.YT_COOKIES_URL);
+  }
   if (!raw || !raw.trim()) return [];
   const normalized = normalizeCookieText(raw);
   if (!normalized || parseNetscapeCookieRows(normalized).length === 0) {
     throw new ApiError(
       500,
       "BAD_COOKIES",
-      "The server's YouTube cookies file has no valid Netscape cookie rows. Export cookies.txt again in Netscape format and update YT_COOKIES on the server.",
+      "The server's YouTube cookies file has no valid Netscape cookie rows. Export cookies.txt again in Netscape format and update YT_COOKIES (or YT_COOKIES_URL) on the server.",
     );
   }
   await mkdir(CACHE_DIR, { recursive: true });
@@ -951,8 +1011,12 @@ async function handleHealth(_req, res) {
     ffmpeg: ffmpegAvailable,
     maxHeight: MAX_HEIGHT,
     maxVideoMB: Math.round(MAX_VIDEO_BYTES / 1024 / 1024),
-    // Presence only: tells you whether YT_COOKIES / YT_COOKIES_FILE reached the container.
-    cookies: Boolean((process.env.YT_COOKIES && process.env.YT_COOKIES.trim()) || process.env.YT_COOKIES_FILE),
+    // Presence only: tells you whether the cookie variables reached the container.
+    cookies: Boolean(
+      readChunkedCookieEnv().trim() ||
+        process.env.YT_COOKIES_FILE ||
+        (process.env.YT_COOKIES_URL && process.env.YT_COOKIES_URL.trim()),
+    ),
   });
 }
 
