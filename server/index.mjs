@@ -32,7 +32,9 @@ const MAX_HEIGHT = clamp(Math.round(Number(process.env.YT_MAX_HEIGHT) || 1080), 
 const CACHE_DIR = path.resolve(process.env.YT_CACHE_DIR || path.join(os.tmpdir(), "captioncut-youtube"));
 const CACHE_TTL_MS = Math.max(1, Number(process.env.YT_CACHE_TTL_MINUTES) || 30) * 60_000;
 const INFO_TTL_MS = 10 * 60_000;
-const MAX_CACHE_BYTES = Math.max(MAX_VIDEO_BYTES, (Number(process.env.YT_MAX_CACHE_MB) || 1536) * 1024 * 1024);
+// YT_MAX_CACHE_MB may go below the 500 MB per-video cap (minimum 64 MB) so a
+// small container with little disk can keep one video at a time.
+const MAX_CACHE_BYTES = Math.max(64 * 1024 * 1024, (Number(process.env.YT_MAX_CACHE_MB) || 1536) * 1024 * 1024);
 const PREPARE_TIMEOUT_MS = Math.max(30, Number(process.env.YT_PREPARE_TIMEOUT_SECONDS) || 600) * 1000;
 const INFO_TIMEOUT_MS = Math.max(10, Number(process.env.YT_INFO_TIMEOUT_SECONDS) || 150) * 1000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
@@ -838,6 +840,37 @@ async function cleanCache({ keepPath = null } = {}) {
   }
 }
 
+// Small free containers have little disk. Before a download, remove older
+// cached videos while the new one (video stream + audio stream + merged file,
+// about 2.2 times its size) would not fit in YT_MAX_CACHE_MB.
+async function makeRoomForDownload(estimatedBytes, keepPath) {
+  const needed = Math.round((estimatedBytes || 0) * 2.2) + 16 * 1024 * 1024;
+  let names;
+  try {
+    names = await readdir(CACHE_DIR);
+  } catch {
+    return;
+  }
+  const activeIds = [...prepareLocks.keys()];
+  const others = [];
+  let total = 0;
+  for (const name of names) {
+    if (!/^[A-Za-z0-9_-]{11}\./.test(name)) continue;
+    if (activeIds.some((id) => name.startsWith(`${id}.`))) continue;
+    const filePath = path.join(CACHE_DIR, name);
+    const st = await fileStat(filePath);
+    if (!st || !st.isFile()) continue;
+    total += st.size;
+    if (filePath !== keepPath) others.push({ filePath, size: st.size, mtimeMs: st.mtimeMs });
+  }
+  others.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  for (const entry of others) {
+    if (total + needed <= MAX_CACHE_BYTES) break;
+    await rm(entry.filePath, { force: true }).catch(() => undefined);
+    total -= entry.size;
+  }
+}
+
 async function prepareMedia(videoId) {
   if (prepareLocks.has(videoId)) return prepareLocks.get(videoId);
   const job = (async () => {
@@ -852,6 +885,7 @@ async function prepareMedia(videoId) {
     await cleanupParts(videoId);
 
     const info = await getVideoInfo(videoId);
+    await makeRoomForDownload(info.sizeBytes || 0, target);
     const cookiesArgs = await getCookiesArgs();
     const args = [
       "--no-progress",
