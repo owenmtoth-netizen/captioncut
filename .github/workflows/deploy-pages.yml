@@ -33,9 +33,10 @@ jobs:
       - name: Build the static site
         env:
           # GitHub Pages serves only static files. Point YouTube links at the
-          # CaptionCut YouTube API server (Render). Uploads and rendering run
-          # fully in the browser and need no server.
-          VITE_YOUTUBE_API_BASE: https://captioncut.onrender.com
+          # CaptionCut YouTube API server. Set the repository variable
+          # YOUTUBE_API_BASE to the free Hugging Face Space URL; the Render URL
+          # is only the fallback while the variable is empty.
+          VITE_YOUTUBE_API_BASE: ${{ vars.YOUTUBE_API_BASE || 'https://captioncut.onrender.com' }}
         run: npm run build
 
       - name: Configure GitHub Pages
