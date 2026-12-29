@@ -1,6 +1,6 @@
 # CaptionCut
 
-CaptionCut is a free web app that turns one video into **15–35 second clips with captions burned into the picture**. Paste a YouTube link or upload your own video, let CaptionCut **find the best 30 moments**, or say what to look for and choose how many clips you want (3, 10, 20, 30 or a custom count). Render MP4s on your own device, then download clips one by one or all together in one ZIP file. There are no accounts and no paid APIs. Uploaded files never leave your device.
+CaptionCut is a free web app that turns one video into **15–35 second clips with captions burned into the picture**. By default a clip is a **vertical 1080×1920** short-video file with **word-by-word captions**: up to 3 words on screen at a time, the spoken word in a second colour, in a heavy font with a thick outline, sitting above the app buttons of TikTok, Reels and Shorts. Paste a YouTube link or upload your own video, let CaptionCut **find the best 30 moments**, or say what to look for and choose how many clips you want (3, 10, 20, 30 or a custom count). Render MP4s on your own device, then download clips one by one or all together in one ZIP file. There are no accounts and no paid APIs. Uploaded files never leave your device.
 
 The app itself is client-side: React + Vite for the interface, `ffmpeg.wasm` for cutting/encoding, `fflate` for ZIP files, and bundled TrueType fonts for the captions. A small Node server (`server/index.mjs`) is included for YouTube links. It uses `yt-dlp` and `ffmpeg` to fetch and merge the video and captions, then sends one MP4 to the browser. Without a server, the app falls back to free public Piped relays. In both cases, clipping and rendering run on your device. See [YouTube links: what works and what does not](#youtube-links-what-works-and-what-does-not) and [The YouTube server](#the-youtube-server).
 
@@ -10,8 +10,8 @@ The app itself is client-side: React + Vite for the interface, `ffmpeg.wasm` for
 
 1. **Add a video.** Paste a YouTube link (watch, youtu.be, Shorts or live form), or drag and drop / pick an MP4, MOV, M4V or WebM. Uploaded files never leave the device.
 2. **Pick the best moments or search.** With a YouTube transcript, **Find the best 30 moments** ranks the transcript and picks up to 30 separate clips below 35 seconds, with captions from the transcript. You can also answer “What should we look for in this video?” to search by word, or split evenly by clip length (15–35 s) or by number of clips (presets 3, 5, 10, 20 and 30, plus a custom count). Then trim, add, delete and edit clips and captions.
-3. **Choose font and style.** Pick from 8 bundled fonts, then set size, UPPERCASE, text colour, outline, background box and position.
-4. **Render, download all, share.** Encode clips on-device as H.264/AAC MP4s in **vertical 9:16 (720×1280, center crop)** or **original ratio** (up to 1280 px on the long side). All clips sit in one **clip library** grid, with **Download MP4** and **Share** on each card and a **Download all (.zip)** button for every rendered clip. The page also shows short posting steps for TikTok, Instagram Reels and YouTube Shorts.
+3. **Choose font and style.** The default look is the short-video caption style: word-by-word captions with the spoken word highlighted (on/off), pick from 8 bundled fonts, then set size, UPPERCASE, text colour, spoken-word colour, outline, background box and position.
+4. **Render, download all, share.** Encode clips on-device as H.264/AAC MP4s in **vertical 9:16 (1080×1920, center crop)** or **original ratio** (up to 1280 px on the long side). All clips sit in one **clip library** grid, with **Download MP4** and **Share** on each card and a **Download all (.zip)** button for every rendered clip. The page also shows short posting steps for TikTok, Instagram Reels and YouTube Shorts.
 
 Clips shorter than 15 seconds are not allowed, and a video under 15 seconds is rejected with a clear message. A 76-second video at the default 30-second target becomes 3 clips of 25.3 seconds. For 20 clips the video must be at least 5:00 long; for 30 clips, at least 7:30. Long videos also have a minimum count so no clip is longer than 35 seconds (for example, a 10:20 video allows 18–41 clips, so the 20 and 30 presets are enabled and 3, 5 and 10 are disabled with an explanation).
 
@@ -46,7 +46,7 @@ Clips shorter than 15 seconds are not allowed, and a video under 15 seconds is r
 - Source files (uploaded or fetched from YouTube) must be **under 500 MB** and **at least 15 seconds**.
 - You get a memory warning in the editor when a video is **over 150 MB, over 3 minutes, or above 1080p**. The render step adds a warning when a project has **8 or more clips**. Very large, long or many-clip projects can exhaust browser memory. Keep the tab open and reload if needed.
 - YouTube link loading depends on YouTube's bot checks, and it may stop working without notice. A cloud server can be blocked even when the app itself works; add cookies or upload the file. Link loading adds server or relay time before editing: in testing, the server took about 4.1 s to read a link and 4.9 s to fetch and merge the 213 s video at 720p (28.6 MB) on the first request; cached repeats were immediate. With real cookies, the 1203 s TED talk took about 5.5–9 s to read and 15.7 s to fetch and merge 28.1 MB at 320×240, and one 29.4 s vertical clip rendered in 68 s. On Render's free plan, the first uncached TED load took about 48 s to read and 55 s to fetch and merge; cached repeats were fast. Free relays loaded a 360p file in 3–14 s when they worked. Piped relays can only use a progressive MP4, so their source is often 360p. The server selects only H.264 video, so old videos that offer H.264 only at a low resolution produce a softer vertical clip.
-- Rendering uses the **single-thread ffmpeg.wasm core** so it works on any static host without special cross-origin headers. Speed depends on your device. In testing, a 15 s clip at 640×360 finished in 12.5 s and a 16 s clip at 480×270 finished in 10.7 s, both including the 32 MB engine download. A 25.3 s 720×1280 clip and a full three-clip render also completed. A 20-clip batch (31 s each, 320×180, 30 fps, no captions) rendered and zipped successfully. Slower computers and phones will take longer.
+- Rendering uses the **single-thread ffmpeg.wasm core** so it works on any static host without special cross-origin headers. Speed depends on your device. In testing, a 15 s clip at 640×360 finished in 12.5 s and a 16 s clip at 480×270 finished in 10.7 s, both including the 32 MB engine download. A 25.3 s 720×1280 clip (old settings) took about 68 s on a cloud CPU. With the new 1080×1920 settings, a 25.3 s clip with word-by-word captions took **95 s** on the same class of cloud CPU and produced a 5.7 MB file. Slower computers and phones will take longer, and big batches of 1080p clips take a long time.
 - **Download all (.zip)** builds the ZIP in browser memory with `fflate` at store level (MP4s are already compressed). It includes only clips that have been rendered. Packing 20 clips (19.5 MB) took about 0.8 s in testing; very large batches use extra memory for the archive.
 - The engine (about 32 MB) is downloaded once per page session from this site's own `/vendor/ffmpeg/` folder. It is not fetched from a CDN.
 - Previews need your browser to be able to play the source video. MP4 (H.264) and WebM are the safest inputs.
@@ -201,11 +201,13 @@ Vite uses `base: "./"`, and the app resolves its fonts and engine files relative
    - **Add one caption** adds a 2-second manual caption. Edit text, start and end times directly. A warning appears if captions overlap. Times are clamped to the clip.
    - The **live preview** plays only inside the selected clip and shows captions at the right moment. Scrub the preview slider to check any caption. Clips built from a transcript show a “why this clip” note in the preview, editor and library.
 3. **Style**
-   - Fonts: **Bebas Neue, Anton, Poppins ExtraBold, Archivo Black, Bangers, Lobster, Playfair Display, Courier Prime** — all bundled in `public/fonts/`.
+   - **Word-by-word captions** (on by default): each caption is shown as short pages of at most 3 words or 16 characters, and the word being spoken is drawn in the spoken-word colour. Words share the caption's time in proportion to their length; the grouping does not depend on the font, so the live preview and the MP4 match. Turn it off to show full caption lines instead.
+   - Spoken-word colour: 6 swatches (yellow `#FFE14D` by default, green, orange, blue, pink, white) plus a custom colour picker.
+   - Fonts: **Bebas Neue, Anton, Poppins ExtraBold, Archivo Black, Bangers, Lobster, Playfair Display, Courier Prime** — all bundled in `public/fonts/`. Default: Bebas Neue, 56 px.
    - Text: UPPERCASE on/off, size 28–78 px (relative to a 720 px wide output), 8 colour swatches plus a custom colour picker.
-   - Outline: on/off, thickness 1–9, three outline colours.
+   - Outline: on/off, thickness 1–9, three outline colours. Default: on, 5 px, black.
    - Background box: on/off, opacity 20–100%, four box colours. The box is drawn behind the whole caption block.
-   - Position: Bottom (lower third, default), Middle or Top.
+   - Position: Bottom (default), Middle or Top. On vertical clips, Bottom places the centre of the caption at 72% of the height, above the app buttons and description.
    - The downloaded file uses the selected bundled TTF directly in ffmpeg's `drawtext` filter, so the burned-in font is the font you chose.
 4. **Render & share**
    - Choose **Vertical 9:16** or **Original ratio**.
@@ -218,10 +220,12 @@ Vite uses `base: "./"`, and the app resolves its fonts and engine files relative
 ### Output format
 
 - Container: MP4 (`mov,mp4,m4a,3gp,3g2,mj2`), fast-start (`moov` before `mdat`).
-- Video: H.264 **Main** profile, `yuv420p`, 30 fps.
-- Audio: AAC-LC, 48 kHz, stereo, 128 kbps. If the source has no audio, a silent AAC stereo track is added so the file is always H.264 + AAC.
-- Vertical 9:16: 720×1280, center-cropped (wide source loses equal amounts from both sides; a taller-than-9:16 source loses equal amounts from top and bottom).
+- Video: H.264 **High** profile, `yuv420p`, 30 fps, CRF 20 with `veryfast` preset (about 1.7 Mbps on a test-pattern source; real footage needs more).
+- Audio: AAC-LC, 48 kHz, stereo, 192 kbps, leveled with `loudnorm=I=-14:TP=-1.5:LRA=11`. Short-video apps play at about −14 LUFS, so leveled clips are not quiet next to other posts. If the source has no audio, a silent AAC stereo track is added so the file is always H.264 + AAC.
+- Vertical 9:16: **1080×1920**, center-cropped (wide source loses equal amounts from both sides; a taller-than-9:16 source loses equal amounts from top and bottom).
 - Original ratio: keeps the source shape, scaled down only if needed so the long side is 1280 px or less.
+- Why this format: 1080×1920 vertical is the full-screen shape that TikTok, Instagram Reels and YouTube Shorts show, and short caps with a highlighted spoken word are the look most clips in those feeds use. Note: these format rules and the platform payout rules in the posting guide were **not re-checked online on 29 December 2026**, because web search and page fetch were unavailable. Check the current rules on each platform before you depend on them.
+- TikTok's Creator Rewards program is reported to pay only for videos **over 1 minute**. CaptionCut clips are 15–35 seconds, so they fit Shorts, Reels and normal TikTok posting, not that program.
 
 ---
 
@@ -286,6 +290,7 @@ Test videos:
 | Trim limits | Clip 1 trimmed to 16.0 s, then 15.5 s; forcing start further was clamped at 15.0 s. Start/End slider min/max updated to keep 15–35 s. |
 | Captions | Script with `It's 9:30 — 50% done & ready! "Keep going," she said.` split into 6 timed captions. A manual caption was added, overlap warning appeared when it overlapped and cleared after moving it. Live preview showed captions at 0 s and 13 s. |
 | Fonts | All 8 font cards rendered in their own families and all bundled fonts reported loaded by `document.fonts`. |
+| Short-video format and quality (29 Dec 2026) | Production build served on the chat preview port in headless Chromium. Uploaded `test-assets/test-video.mp4` (76 s), typed a script, split captions, opened Step 3: the word-highlight switch was on, the preview showed “THIS IS THE” with “THIS” in yellow, badge “9:16 preview”, size 56 px. Step 4 showed “1080×1920 · smart center crop”. Rendering clip 1 (25.3 s) took 95 s. ffprobe on the downloaded MP4 (`test-artifacts/new-1080-clip-01.mp4`, 5,959,219 bytes): H.264 High 1080×1920 30 fps `yuv420p`, AAC-LC 48 kHz stereo 189.5 kbps, 25.33 s, integrated loudness −14.0 LUFS. Frames at 1.2 s and 8 s (`test-artifacts/new-1080-frame-a.png` and `new-1080-frame-b.png`) showed 3-word captions at 72% height with the spoken word (“THE”, “EACH”) in yellow with a black outline. Not checked: on a live phone, in Safari or Firefox, or a live YouTube clip with the new settings. |
 | Vertical render | Clip 1 (25.3 s, 8 captions, Bebas Neue, uppercase, white with black outline) rendered as **720×1280, 25.33 s, 2,732,565 bytes**. |
 | Original-ratio render | Trimmed 15.0 s clip (6 captions, Anton, mixed case, yellow text, black outline, navy 90% box, middle position, from source 1.0 s) rendered as **640×360, 15.0 s, 1,182,576 bytes** in **12.5 s including engine download**. |
 | Silent-source render | 16.0 s video with no audio track and 3 captions (Poppins ExtraBold) rendered as **480×270, 16.0 s, 649,829 bytes** in **10.7 s including engine download**. The result has AAC-LC 48 kHz stereo audio with mean/max volume −91 dB (silence). |

@@ -1,6 +1,6 @@
 import type { CaptionFont, CaptionStyle, Clip, OutputSpec, VideoMeta } from "../types";
 import { ensureCaptionFontLoaded } from "../data/fonts";
-import { cleanCaptionsForRender } from "./captions";
+import { buildCaptionPages, cleanCaptionsForRender } from "./captions";
 import { clamp } from "./format";
 
 export type RenderTextFile = { path: string; content: string };
@@ -13,11 +13,17 @@ export type RenderPlan = {
   captionCount: number;
 };
 
+// Where the vertical centre of the caption block sits, as a share of height.
+// "bottom" keeps captions above the app buttons and description on TikTok,
+// Reels and Shorts.
 const POSITION_ANCHOR: Record<CaptionStyle["position"], number> = {
-  bottom: 0.78,
+  bottom: 0.72,
   middle: 0.5,
   top: 0.2,
 };
+
+/** Loudness target used by the main short-video platforms (about -14 LUFS). */
+export const AUDIO_LOUDNESS_FILTER = "loudnorm=I=-14:TP=-1.5:LRA=11";
 
 function hexToFfmpeg(hex: string, alpha?: number): string {
   const clean = hex.replace("#", "").toUpperCase();
@@ -73,8 +79,10 @@ export function buildPrepFilter(meta: Pick<VideoMeta, "width" | "height">, outpu
 
 /**
  * Turn captions and style into an ffmpeg filter graph plus text files.
- * The graph runs drawbox (optional background) and drawtext (one filter per
- * wrapped line) using the bundled TTF font file inside the ffmpeg file system.
+ * In the default word-by-word mode each page shows up to 3 words, and the
+ * word being spoken is drawn on top in the highlight colour. The classic mode
+ * draws each caption as wrapped lines. All text uses drawtext with the bundled
+ * TTF font file inside the ffmpeg file system.
  */
 export async function buildRenderPlan(input: {
   meta: Pick<VideoMeta, "width" | "height">;
@@ -104,7 +112,8 @@ export async function buildRenderPlan(input: {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("This browser cannot measure caption text for rendering.");
-  ctx.font = `${font.cssWeight} ${fontSize}px "${font.family}"`;
+  const fontSpec = `${font.cssWeight} ${fontSize}px "${font.family}"`;
+  ctx.font = fontSpec;
 
   const textFiles: RenderTextFile[] = [];
   const steps: string[] = [];
@@ -113,47 +122,133 @@ export async function buildRenderPlan(input: {
   let fileCounter = 0;
   const nextLabel = () => `v${(labelCounter += 1)}`;
 
-  for (const caption of captions) {
-    const rawText = style.uppercase ? caption.text.toUpperCase() : caption.text;
-    const lines: string[] = [];
-    for (const paragraph of rawText.split("\n")) {
-      lines.push(...wrapParagraph(ctx, paragraph, maxTextWidth));
-    }
-    if (lines.length === 0) continue;
+  if (style.wordByWord) {
+    const pages = buildCaptionPages(captions);
+    for (const page of pages) {
+      const words = page.words.map((word) => ({
+        text: style.uppercase ? word.text.toUpperCase() : word.text,
+        start: word.start,
+        end: word.end,
+      }));
+      if (words.length === 0) continue;
 
-    const widths = lines.map((line) => ctx.measureText(line).width);
-    const widest = Math.max(...widths);
-    const blockWidth = Math.min(output.width - safeMargin * 2, Math.ceil(widest + padX * 2));
-    const blockHeight = Math.ceil(lines.length * lineStep + padY * 2);
-    const blockTop = Math.round(
-      clamp(anchorY - blockHeight / 2, safeMargin, Math.max(safeMargin, output.height - blockHeight - safeMargin)),
-    );
-    const blockLeft = Math.round((output.width - blockWidth) / 2);
-    const enable = `enable='between(t,${caption.start.toFixed(3)},${caption.end.toFixed(3)})'`;
+      ctx.font = fontSpec;
+      let widths = words.map((word) => ctx.measureText(word.text).width);
+      let spaceWidth = ctx.measureText(" ").width;
+      let totalWidth = widths.reduce((sum, width) => sum + width, 0) + spaceWidth * (words.length - 1);
+      let pageFontSize = fontSize;
+      if (totalWidth > maxTextWidth) {
+        // A very long word or line: shrink this page so it fits the frame.
+        pageFontSize = Math.max(12, Math.floor((fontSize * maxTextWidth) / totalWidth));
+        ctx.font = `${font.cssWeight} ${pageFontSize}px "${font.family}"`;
+        widths = words.map((word) => ctx.measureText(word.text).width);
+        spaceWidth = ctx.measureText(" ").width;
+        totalWidth = widths.reduce((sum, width) => sum + width, 0) + spaceWidth * (words.length - 1);
+      }
 
-    if (style.background) {
-      const next = nextLabel();
-      steps.push(
-        `[${label}]drawbox=x=${blockLeft}:y=${blockTop}:w=${blockWidth}:h=${blockHeight}:` +
-          `color=${hexToFfmpeg(style.backgroundColor, clamp(style.backgroundOpacity, 0, 1))}:t=fill:${enable}[${next}]`,
+      const pagePadX = Math.round(pageFontSize * 0.32);
+      const pagePadY = Math.round(pageFontSize * 0.22);
+      const fontHeight = Math.ceil(pageFontSize * 1.16);
+      const blockWidth = Math.min(output.width - safeMargin * 2, Math.ceil(totalWidth + pagePadX * 2));
+      const blockHeight = Math.ceil(fontHeight + pagePadY * 2);
+      const blockTop = Math.round(
+        clamp(anchorY - blockHeight / 2, safeMargin, Math.max(safeMargin, output.height - blockHeight - safeMargin)),
       );
-      label = next;
-    }
+      const blockLeft = Math.round((output.width - blockWidth) / 2);
+      const lineCenterY = Math.round(blockTop + blockHeight / 2);
+      const pageEnable = `enable='between(t,${page.start.toFixed(3)},${page.end.toFixed(3)})'`;
 
-    lines.forEach((line, lineIndex) => {
-      const textPath = `cc_${fileCounter}.txt`;
-      fileCounter += 1;
-      textFiles.push({ path: textPath, content: line });
-      const lineCenterY = Math.round(blockTop + padY + lineIndex * lineStep + lineStep / 2);
-      const next = nextLabel();
-      const border = outlineWidth > 0 ? `:borderw=${outlineWidth}:bordercolor=${hexToFfmpeg(style.outlineColor)}` : "";
-      steps.push(
-        `[${label}]drawtext=fontfile=font.ttf:textfile=${textPath}:expansion=none:` +
-          `fontsize=${fontSize}:fontcolor=${hexToFfmpeg(style.color)}${border}:` +
-          `x=(w-text_w)/2:y=${lineCenterY}-text_h/2:${enable}[${next}]`,
+      if (style.background) {
+        const next = nextLabel();
+        steps.push(
+          `[${label}]drawbox=x=${blockLeft}:y=${blockTop}:w=${blockWidth}:h=${blockHeight}:` +
+            `color=${hexToFfmpeg(style.backgroundColor, clamp(style.backgroundOpacity, 0, 1))}:t=fill:${pageEnable}[${next}]`,
+        );
+        label = next;
+      }
+
+      const pageOutlineWidth = outlineWidth > 0 ? Math.max(1, Math.round(outlineWidth * (pageFontSize / fontSize))) : 0;
+      const border = pageOutlineWidth > 0 ? `:borderw=${pageOutlineWidth}:bordercolor=${hexToFfmpeg(style.outlineColor)}` : "";
+      const wordPaths: string[] = [];
+      const wordX: number[] = [];
+      let cursorX = (output.width - totalWidth) / 2;
+      words.forEach((word, index) => {
+        const textPath = `cc_${fileCounter}.txt`;
+        fileCounter += 1;
+        textFiles.push({ path: textPath, content: word.text });
+        const x = Math.round(cursorX);
+        wordPaths.push(textPath);
+        wordX.push(x);
+        const next = nextLabel();
+        steps.push(
+          `[${label}]drawtext=fontfile=font.ttf:textfile=${textPath}:expansion=none:` +
+            `fontsize=${pageFontSize}:fontcolor=${hexToFfmpeg(style.color)}${border}:` +
+            `x=${x}:y=${lineCenterY}-text_h/2:${pageEnable}[${next}]`,
+        );
+        label = next;
+        cursorX += widths[index] + spaceWidth;
+      });
+
+      // The spoken word is drawn again on top in the highlight colour.
+      if (style.highlightColor.toUpperCase() !== style.color.toUpperCase()) {
+        words.forEach((word, index) => {
+          const start = Math.max(page.start, word.start);
+          const end = Math.min(page.end, word.end);
+          if (end - start < 0.01) return;
+          const next = nextLabel();
+          steps.push(
+            `[${label}]drawtext=fontfile=font.ttf:textfile=${wordPaths[index]}:expansion=none:` +
+              `fontsize=${pageFontSize}:fontcolor=${hexToFfmpeg(style.highlightColor)}${border}:` +
+              `x=${wordX[index]}:y=${lineCenterY}-text_h/2:` +
+              `enable='between(t,${start.toFixed(3)},${end.toFixed(3)})'[${next}]`,
+          );
+          label = next;
+        });
+      }
+    }
+  } else {
+    for (const caption of captions) {
+      const rawText = style.uppercase ? caption.text.toUpperCase() : caption.text;
+      const lines: string[] = [];
+      for (const paragraph of rawText.split("\n")) {
+        lines.push(...wrapParagraph(ctx, paragraph, maxTextWidth));
+      }
+      if (lines.length === 0) continue;
+
+      const widths = lines.map((line) => ctx.measureText(line).width);
+      const widest = Math.max(...widths);
+      const blockWidth = Math.min(output.width - safeMargin * 2, Math.ceil(widest + padX * 2));
+      const blockHeight = Math.ceil(lines.length * lineStep + padY * 2);
+      const blockTop = Math.round(
+        clamp(anchorY - blockHeight / 2, safeMargin, Math.max(safeMargin, output.height - blockHeight - safeMargin)),
       );
-      label = next;
-    });
+      const blockLeft = Math.round((output.width - blockWidth) / 2);
+      const enable = `enable='between(t,${caption.start.toFixed(3)},${caption.end.toFixed(3)})'`;
+
+      if (style.background) {
+        const next = nextLabel();
+        steps.push(
+          `[${label}]drawbox=x=${blockLeft}:y=${blockTop}:w=${blockWidth}:h=${blockHeight}:` +
+            `color=${hexToFfmpeg(style.backgroundColor, clamp(style.backgroundOpacity, 0, 1))}:t=fill:${enable}[${next}]`,
+        );
+        label = next;
+      }
+
+      lines.forEach((line, lineIndex) => {
+        const textPath = `cc_${fileCounter}.txt`;
+        fileCounter += 1;
+        textFiles.push({ path: textPath, content: line });
+        const lineCenterY = Math.round(blockTop + padY + lineIndex * lineStep + lineStep / 2);
+        const next = nextLabel();
+        const border = outlineWidth > 0 ? `:borderw=${outlineWidth}:bordercolor=${hexToFfmpeg(style.outlineColor)}` : "";
+        steps.push(
+          `[${label}]drawtext=fontfile=font.ttf:textfile=${textPath}:expansion=none:` +
+            `fontsize=${fontSize}:fontcolor=${hexToFfmpeg(style.color)}${border}:` +
+            `x=(w-text_w)/2:y=${lineCenterY}-text_h/2:${enable}[${next}]`,
+        );
+        label = next;
+      });
+    }
   }
 
   let graph: string;
@@ -161,6 +256,11 @@ export async function buildRenderPlan(input: {
     graph = `[0:v]${buildPrepFilter(meta, output)}[vout]`;
   } else {
     graph = `[0:v]${buildPrepFilter(meta, output)}[v0];${steps.join(";")};[${label}]null[vout]`;
+  }
+  // Level the sound to the loudness the main short-video apps use, so clips
+  // are not quiet next to other posts.
+  if (hasAudio) {
+    graph += `;[0:a:0]${AUDIO_LOUDNESS_FILTER}[aout]`;
   }
 
   const durationText = clipDuration.toFixed(3);
@@ -186,21 +286,21 @@ export async function buildRenderPlan(input: {
     "-map",
     "[vout]",
     "-map",
-    hasAudio ? "0:a:0" : "1:a:0",
+    hasAudio ? "[aout]" : "1:a:0",
     "-c:v",
     "libx264",
     "-preset",
     "veryfast",
     "-crf",
-    "23",
+    "20",
     "-profile:v",
-    "main",
+    "high",
     "-pix_fmt",
     "yuv420p",
     "-c:a",
     "aac",
     "-b:a",
-    "128k",
+    "192k",
     "-ar",
     "48000",
     "-ac",

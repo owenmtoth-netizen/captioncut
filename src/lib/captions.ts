@@ -152,21 +152,97 @@ export function findOverlaps(captions: Caption[]): Array<[Caption, Caption]> {
 
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
   fontId: "bebas",
-  size: 50,
+  size: 56,
   color: "#FFFFFF",
   uppercase: true,
   outline: true,
-  outlineWidth: 4,
+  outlineWidth: 5,
   outlineColor: "#000000",
   background: false,
   backgroundColor: "#000000",
   backgroundOpacity: 0.72,
   position: "bottom",
+  wordByWord: true,
+  highlightColor: "#FFE14D",
 };
 
 export const TEXT_COLORS = ["#FFFFFF", "#FFE14D", "#FF8A3D", "#FF5A36", "#FF7EB6", "#7CF5C4", "#6BD5FF", "#111111"];
 export const OUTLINE_COLORS = ["#000000", "#FFFFFF", "#FFE14D"];
 export const BACKGROUND_COLORS = ["#000000", "#1F2A44", "#FF5A36", "#FFFFFF"];
+export const HIGHLIGHT_COLORS = ["#FFE14D", "#39FF14", "#FF5A36", "#6BD5FF", "#FF7EB6", "#FFFFFF"];
+
+/** Short-form caption style: at most this many words and characters on screen at once. */
+export const MAX_WORDS_PER_PAGE = 3;
+export const MAX_CHARS_PER_PAGE = 16;
+
+export type CaptionWord = {
+  text: string;
+  start: number;
+  end: number;
+};
+
+export type CaptionPage = {
+  id: string;
+  start: number;
+  end: number;
+  words: CaptionWord[];
+};
+
+/**
+ * Turn timed captions into short word-by-word pages (up to 3 words or 16
+ * characters) for the active-word caption look used by short videos. Words
+ * share the caption's time in proportion to their length. The grouping does
+ * not depend on the font, so the live preview and the rendered MP4 match.
+ */
+export function buildCaptionPages(captions: Array<{ text: string; start: number; end: number }>): CaptionPage[] {
+  const pages: CaptionPage[] = [];
+  let pageCounter = 0;
+
+  for (const caption of captions) {
+    const words = caption.text.trim().split(/\s+/).filter(Boolean);
+    const duration = caption.end - caption.start;
+    if (words.length === 0 || duration <= 0.04) continue;
+
+    const weights = words.map((word) => word.length + 1);
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    let elapsed = 0;
+    const timed: CaptionWord[] = words.map((word, index) => {
+      const start = caption.start + (duration * elapsed) / totalWeight;
+      elapsed += weights[index];
+      const end = caption.start + (duration * elapsed) / totalWeight;
+      return { text: word, start: roundMs(start), end: roundMs(end) };
+    });
+    // Keep words inside the caption after rounding.
+    timed[0].start = roundMs(caption.start);
+    timed[timed.length - 1].end = roundMs(caption.end);
+    for (let i = 1; i < timed.length; i += 1) {
+      if (timed[i].start < timed[i - 1].end) timed[i].start = timed[i - 1].end;
+    }
+
+    let current: CaptionWord[] = [];
+    let currentChars = 0;
+    const flush = () => {
+      if (current.length === 0) return;
+      pages.push({
+        id: `page-${pageCounter}`,
+        start: current[0].start,
+        end: current[current.length - 1].end,
+        words: current,
+      });
+      pageCounter += 1;
+      current = [];
+      currentChars = 0;
+    };
+    for (const word of timed) {
+      const addedChars = current.length === 0 ? word.text.length : currentChars + 1 + word.text.length;
+      if (current.length > 0 && (current.length >= MAX_WORDS_PER_PAGE || addedChars > MAX_CHARS_PER_PAGE)) flush();
+      current.push(word);
+      currentChars = current.length === 1 ? word.text.length : currentChars + 1 + word.text.length;
+    }
+    flush();
+  }
+  return pages;
+}
 
 /** Find the caption that should show at a given local time. */
 export function getActiveCaptions(captions: Caption[], localTime: number): Caption[] {

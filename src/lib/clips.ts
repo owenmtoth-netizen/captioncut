@@ -126,9 +126,9 @@ export function getOutputSpec(meta: Pick<VideoMeta, "width" | "height">, aspect:
   if (aspect === "vertical") {
     return {
       aspect,
-      width: 720,
-      height: 1280,
-      description: "Vertical 9:16 · 720×1280 · center crop",
+      width: 1080,
+      height: 1920,
+      description: "Vertical 9:16 · 1080×1920 · center crop",
     };
   }
   const sourceW = Math.max(2, meta.width);

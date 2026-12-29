@@ -572,7 +572,7 @@ export function EditorStep({
                 Captions are not transcribed from audio. For videos with a transcript, “Find the best moments” and word
                 search fill captions from the real caption timing. Otherwise, this app takes your words, splits them
                 into short chunks (up to 7 words or 42 characters), and spreads them across the clip by word count.
-                Adjust any time below.
+                With word-by-word captions on, up to 3 words show on screen at a time. Adjust any time below.
               </p>
               <div className="button-row">
                 <button type="button" className="btn primary" onClick={handleSplitScript} data-testid="split-script-button">

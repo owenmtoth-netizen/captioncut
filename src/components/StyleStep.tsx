@@ -1,6 +1,6 @@
 import type { CaptionFont, CaptionPosition, CaptionStyle, Clip, OutputSpec, VideoMeta } from "../types";
 import { CAPTION_FONTS, getCaptionFont } from "../data/fonts";
-import { BACKGROUND_COLORS, OUTLINE_COLORS, TEXT_COLORS } from "../lib/captions";
+import { BACKGROUND_COLORS, HIGHLIGHT_COLORS, OUTLINE_COLORS, TEXT_COLORS } from "../lib/captions";
 import { Icon } from "./Icon";
 import { Preview } from "./Preview";
 
@@ -113,6 +113,58 @@ export function StyleStep({ video, clip, clipIndex, style, output, onChange, onB
                 );
               })}
             </div>
+          </section>
+
+          <section className="card panel" aria-labelledby="highlight-heading">
+            <div className="panel-head">
+              <div>
+                <p className="eyebrow">Short-video caption style</p>
+                <h2 id="highlight-heading">Short word groups with a spoken-word highlight</h2>
+              </div>
+              <Switch
+                checked={style.wordByWord}
+                onChange={(wordByWord) => onChange({ wordByWord })}
+                label="Word-by-word captions"
+                testId="style-word-highlight"
+              />
+            </div>
+            <p className="panel-lead">
+              This is the caption look most Shorts, Reels and TikToks use: up to 3 words on screen at a time, with the
+              word being spoken in a second colour. Turn it off to show full caption lines instead.
+            </p>
+            {style.wordByWord ? (
+              <div className="option-block">
+                <span className="option-label">Spoken-word colour</span>
+                <div className="swatch-row">
+                  {HIGHLIGHT_COLORS.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      className={`swatch${style.highlightColor.toUpperCase() === color ? " is-selected" : ""}`}
+                      style={{ backgroundColor: color }}
+                      onClick={() => onChange({ highlightColor: color })}
+                      aria-label={`Spoken-word colour ${color}`}
+                      aria-pressed={style.highlightColor.toUpperCase() === color}
+                      data-testid={`highlight-color-${color.replace("#", "")}`}
+                    >
+                      {style.highlightColor.toUpperCase() === color && <Icon name="check" size={15} />}
+                    </button>
+                  ))}
+                  <label className="swatch-custom" title="Pick a custom spoken-word colour">
+                    <input
+                      type="color"
+                      value={style.highlightColor}
+                      onChange={(event) => onChange({ highlightColor: event.target.value.toUpperCase() })}
+                      aria-label="Custom spoken-word colour"
+                      data-testid="custom-highlight-color"
+                    />
+                    <span>Custom</span>
+                  </label>
+                </div>
+              </div>
+            ) : (
+              <p className="hint">Word-by-word captions are off. Each caption line shows as one block.</p>
+            )}
           </section>
 
           <section className="card panel" aria-labelledby="colour-heading">
@@ -327,7 +379,7 @@ export function StyleStep({ video, clip, clipIndex, style, output, onChange, onB
               ))}
             </div>
             <p className="hint">
-              Bottom is best for most short videos. On vertical clips it leaves room above the app buttons and description.
+              Bottom is best for most short videos. On vertical clips it sits at 72% of the height, above the app buttons and description.
             </p>
           </section>
         </div>

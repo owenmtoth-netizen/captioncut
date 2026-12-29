@@ -70,7 +70,7 @@ export default function App() {
     [clips, selectedClipId],
   );
   const outputSpec = useMemo<OutputSpec>(
-    () => (video ? getOutputSpec(video, aspectMode) : { aspect: "vertical", width: 720, height: 1280, description: "" }),
+    () => (video ? getOutputSpec(video, aspectMode) : { aspect: "vertical", width: 1080, height: 1920, description: "" }),
     [video, aspectMode],
   );
   const selectedClipIndex = selectedClip ? Math.max(0, clips.findIndex((clip) => clip.id === selectedClip.id)) : 0;

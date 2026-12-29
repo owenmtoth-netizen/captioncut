@@ -57,6 +57,10 @@ export type CaptionStyle = {
   /** 0 to 1 */
   backgroundOpacity: number;
   position: CaptionPosition;
+  /** Show up to 3 words at a time and highlight the word being spoken. */
+  wordByWord: boolean;
+  /** Colour of the word being spoken (also the swatch used for the pop colour). */
+  highlightColor: string;
 };
 
 export type AspectMode = "vertical" | "original";

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { CaptionFont, CaptionStyle, Clip, OutputSpec, VideoMeta } from "../types";
-import { getActiveCaptions } from "../lib/captions";
+import { buildCaptionPages, getActiveCaptions } from "../lib/captions";
 import { formatClock } from "../lib/format";
 import { Icon } from "./Icon";
 
@@ -34,7 +34,7 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
   const [playError, setPlayError] = useState<string | null>(null);
 
   const duration = Math.max(0.01, clip.end - clip.start);
-  const anchorPercent = style.position === "bottom" ? 78 : style.position === "middle" ? 50 : 20;
+  const anchorPercent = style.position === "bottom" ? 72 : style.position === "middle" ? 50 : 20;
 
   // Jump back to the start of the selected clip whenever the clip changes.
   useEffect(() => {
@@ -118,6 +118,12 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
   };
 
   const activeCaptions = useMemo(() => getActiveCaptions(clip.captions, localTime), [clip.captions, localTime]);
+  const pages = useMemo(() => buildCaptionPages(clip.captions), [clip.captions]);
+  const visiblePages = useMemo(
+    () => (style.wordByWord ? pages.filter((page) => localTime >= page.start - 0.001 && localTime <= page.end + 0.001) : []),
+    [pages, localTime, style.wordByWord],
+  );
+  const highlightDiffers = style.highlightColor.toUpperCase() !== style.color.toUpperCase();
   const frameWidthPx = frameWidth || 320;
   const scale = frameWidthPx / 720;
   const previewFontSize = Math.max(9, style.size * scale);
@@ -152,26 +158,58 @@ export function Preview({ video, clip, style, font, output, onClipFromTime }: Pr
         />
         <div className="preview-shade" aria-hidden="true" />
         <div className={`captions-layer ${positionClass}`} style={{ top: `${anchorPercent}%` }} aria-live="off">
-          {activeCaptions.map((caption) => {
-            const lineStyle: CSSProperties = {
-              fontFamily: `"${font.family}", sans-serif`,
-              fontWeight: font.cssWeight,
-              fontSize: `${previewFontSize}px`,
-              lineHeight: 1.2,
-              color: style.color,
-              textTransform: style.uppercase ? "uppercase" : "none",
-              padding: `${previewPaddingY}px ${previewPaddingX}px`,
-              borderRadius: `${previewFontSize * 0.18}px`,
-              backgroundColor: style.background ? hexToRgba(style.backgroundColor, style.backgroundOpacity) : "transparent",
-              WebkitTextStroke: previewOutline > 0 ? `${previewOutline}px ${style.outlineColor}` : undefined,
-              paintOrder: "stroke fill",
-            };
-            return (
-              <p key={caption.id} className="caption-preview" style={lineStyle} data-testid="caption-preview">
-                {caption.text}
-              </p>
-            );
-          })}
+          {style.wordByWord
+            ? visiblePages.map((page) => {
+                const lineStyle: CSSProperties = {
+                  fontFamily: `"${font.family}", sans-serif`,
+                  fontWeight: font.cssWeight,
+                  fontSize: `${previewFontSize}px`,
+                  lineHeight: 1.2,
+                  color: style.color,
+                  textTransform: style.uppercase ? "uppercase" : "none",
+                  padding: `${previewPaddingY}px ${previewPaddingX}px`,
+                  borderRadius: `${previewFontSize * 0.18}px`,
+                  backgroundColor: style.background ? hexToRgba(style.backgroundColor, style.backgroundOpacity) : "transparent",
+                  WebkitTextStroke: previewOutline > 0 ? `${previewOutline}px ${style.outlineColor}` : undefined,
+                  paintOrder: "stroke fill",
+                  whiteSpace: "nowrap",
+                };
+                return (
+                  <p key={page.id} className="caption-preview" style={lineStyle} data-testid="caption-preview">
+                    {page.words.map((word, index) => {
+                      const active = localTime >= word.start - 0.001 && localTime <= word.end + 0.001;
+                      return (
+                        <span key={`${page.id}-${index}`}>
+                          {index > 0 ? " " : ""}
+                          <span style={active && highlightDiffers ? { color: style.highlightColor } : undefined}>
+                            {style.uppercase ? word.text.toUpperCase() : word.text}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </p>
+                );
+              })
+            : activeCaptions.map((caption) => {
+                const lineStyle: CSSProperties = {
+                  fontFamily: `"${font.family}", sans-serif`,
+                  fontWeight: font.cssWeight,
+                  fontSize: `${previewFontSize}px`,
+                  lineHeight: 1.2,
+                  color: style.color,
+                  textTransform: style.uppercase ? "uppercase" : "none",
+                  padding: `${previewPaddingY}px ${previewPaddingX}px`,
+                  borderRadius: `${previewFontSize * 0.18}px`,
+                  backgroundColor: style.background ? hexToRgba(style.backgroundColor, style.backgroundOpacity) : "transparent",
+                  WebkitTextStroke: previewOutline > 0 ? `${previewOutline}px ${style.outlineColor}` : undefined,
+                  paintOrder: "stroke fill",
+                };
+                return (
+                  <p key={caption.id} className="caption-preview" style={lineStyle} data-testid="caption-preview">
+                    {caption.text}
+                  </p>
+                );
+              })}
         </div>
         <span className="preview-badge" aria-hidden="true">
           {output.aspect === "vertical" ? "9:16 preview" : "Original ratio preview"}

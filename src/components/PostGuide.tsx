@@ -85,8 +85,10 @@ export function PostGuide() {
 
       <p className="post-note">
         <Icon name="info" size={16} />
-        Short clips under 3 minutes work as Shorts, Reels and TikToks. The vertical 9:16 option is the safest shape for
-        all three, and captions stay visible because they are part of the video.
+        The vertical 9:16 clip (1080×1920) is the safest shape for TikTok, Reels and Shorts. Word-by-word captions keep
+        the clip easy to watch with the sound off. The first 1–3 seconds matter most, so start with the strongest
+        moment. Short clips under 3 minutes work on all three apps. TikTok's Creator Rewards program pays only for
+        videos over 1 minute, which is longer than CaptionCut's 15–35 second clips.
       </p>
     </section>
   );

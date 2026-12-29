@@ -213,8 +213,9 @@ export function ExportStep({
           </span>
         </div>
         <p className="panel-lead">
-          Each clip is encoded on this device as an H.264 video with AAC audio and an MP4 container. Captions are burned
-          into the picture. A clip can take a few minutes, depending on your device, so keep this tab open.
+          Each clip is encoded on this device as an H.264 video with AAC audio and an MP4 container. The vertical clip is
+          1080×1920 at 30 fps with the sound leveled to the loudness the main short-video apps use. Captions are burned
+          into the picture. A clip can take a minute or more, depending on your device, so keep this tab open.
         </p>
 
         <fieldset className="shape-fieldset" disabled={isRendering}>
