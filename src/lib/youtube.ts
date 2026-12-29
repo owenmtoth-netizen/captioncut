@@ -348,6 +348,24 @@ function isAbort(error: unknown, signal?: AbortSignal): boolean {
   return Boolean(signal?.aborted) || (error instanceof DOMException && error.name === "AbortError");
 }
 
+function waitWithSignal(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function downloadStream(
   url: string,
   signal: AbortSignal | undefined,
@@ -355,32 +373,52 @@ async function downloadStream(
   source: "server" | "relay" = "relay",
 ): Promise<Blob> {
   const Sender = source === "server" ? "The YouTube server" : "The relay";
-  let response: Response;
-  try {
-    response = await fetch(url, { signal });
-  } catch {
-    if (signal?.aborted) throw abortError();
-    throw new Error(`${Sender} did not send the video file.`);
-  }
-  if (!response.ok) {
-    if (source === "server") {
-      let message = `The YouTube server returned HTTP ${response.status}.`;
-      let code = "MEDIA_FAILED";
-      try {
-        const text = await response.text();
-        const parsed: unknown = JSON.parse(text);
-        if (parsed && typeof parsed === "object") {
-          const body = parsed as { message?: unknown; code?: unknown };
-          if (typeof body.message === "string" && body.message.trim()) message = body.message.trim();
-          if (typeof body.code === "string" && body.code.trim()) code = body.code.trim();
-        }
-      } catch {
-        // Keep the generic message when the error body is not JSON.
+  // A proxy in front of the YouTube server (Back4App) cuts one request after
+  // 90 s with an HTML 504 page, while the server keeps fetching the file.
+  // Ask again after a short wait; the next answer comes from the server cache.
+  const maxAttempts = source === "server" ? 5 : 1;
+  let response: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts && !response; attempt += 1) {
+    let candidate: Response;
+    try {
+      candidate = await fetch(url, { signal });
+    } catch {
+      if (signal?.aborted) throw abortError();
+      if (source === "server" && attempt < maxAttempts) {
+        onProgress({ label: "The YouTube server is still preparing the video. Waiting, then asking again…" });
+        await waitWithSignal(10_000 + attempt * 10_000, signal);
+        continue;
       }
-      throw new YouTubeServerError(message, code);
+      throw new Error(`${Sender} did not send the video file.`);
     }
-    throw new Error(`The relay returned HTTP ${response.status}.`);
+    if (candidate.ok) {
+      response = candidate;
+      break;
+    }
+    let message = `The YouTube server returned HTTP ${candidate.status}.`;
+    let code = "MEDIA_FAILED";
+    let isJson = false;
+    try {
+      const text = await candidate.text();
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === "object") {
+        isJson = true;
+        const body = parsed as { message?: unknown; code?: unknown };
+        if (typeof body.message === "string" && body.message.trim()) message = body.message.trim();
+        if (typeof body.code === "string" && body.code.trim()) code = body.code.trim();
+      }
+    } catch {
+      // Keep the generic message when the error body is not JSON.
+    }
+    if (source === "relay") throw new Error(`The relay returned HTTP ${candidate.status}.`);
+    if (!isJson && attempt < maxAttempts) {
+      onProgress({ label: "The YouTube server is still preparing the video. Waiting, then asking again…" });
+      await waitWithSignal(10_000 + attempt * 10_000, signal);
+      continue;
+    }
+    throw new YouTubeServerError(message, code);
   }
+  if (!response) throw new Error(`${Sender} did not send the video file.`);
 
   const total = Number(response.headers.get("content-length")) || 0;
   if (total > MAX_VIDEO_BYTES) {
